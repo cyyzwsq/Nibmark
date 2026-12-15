@@ -1,0 +1,32 @@
+/* Nibmark 主题 · 极客黑 —— GitHub 深色底，标题带 > 提示符，等宽字体气质 */
+:root{
+  --bg:#0d1117; --fg:#c9d1d9; --sub:#7d8590; --line:#21262d;
+  --accent:#58a6ff; --code-bg:#161b22; --code-fg:#c9d1d9;
+  --quote-border:#3fb950; --quote-fg:#8b949e; --th-bg:#161b22; --mermaid-bg:#0f141a;
+}
+body{background-color:#0d1117;color:#c9d1d9;}
+h1{font-family:Consolas,"SF Mono",Menlo,monospace;font-size:1.55em;
+  color:#e6edf3;border-bottom:1px solid #30363d;}
+h2{font-family:Consolas,"SF Mono",Menlo,monospace;color:#e6edf3;
+  border-bottom:1px solid #30363d;letter-spacing:.01em;}
+h2::before{content:"> ";color:#3fb950;font-weight:400;}
+h3{font-family:Consolas,"SF Mono",Menlo,monospace;color:#58a6ff;}
+h4,h5,h6{color:#8b949e;}
+strong{color:#ffffff;}
+em{color:#79c0ff;}
+a{color:#58a6ff;}
+blockquote{background:#161b22;border-left:4px solid var(--quote-border);border-radius:0 6px 6px 0;
+  padding:12px 16px;margin:1em 0;color:#8b949e;}
+blockquote p{margin:.25em 0;}
+:not(pre)>code{background:#1f2630;color:#79c0ff;border:1px solid #30363d;}
+.highlight{background:#161b22;border-color:#30363d;}
+.highlight pre{color:#c9d1d9;}
+table th{background:#161b22;border-color:#30363d;color:#e6edf3;}
+table td{border-color:#30363d;}
+hr{border-top:1px solid #21262d;}
+ul li::marker{color:#3fb950;}
+ol li::marker{color:#3fb950;}
+.mermaid{background:#0f141a;border-color:#30363d;}
+
+table{display:table;width:100%;}
+th,td{word-break:break-word;}

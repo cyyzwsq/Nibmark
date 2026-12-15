@@ -1,0 +1,25 @@
+/* Nibmark 主题 · 凝夜紫 —— 白纸紫墨，标题带紫色竖条与浅紫底 */
+:root{
+  --bg:#ffffff; --fg:#3a3a3a; --sub:#8b8b8b; --line:#ece8f8;
+  --accent:#7c5cff; --code-bg:#f7f4ff; --code-fg:#6d28d9;
+  --quote-border:#7c5cff; --quote-fg:#5f5a75; --th-bg:#f6f2ff; --mermaid-bg:#fbf9ff;
+}
+body{background-color:#ffffff;color:#3a3a3a;}
+h1{text-align:center;border:none;padding:0;font-size:1.6em;color:#2f2b45;}
+h1::after{content:"";display:block;width:52px;height:3px;border-radius:2px;
+  background:#7c5cff;margin:12px auto 0;}
+h2{background:#f7f4ff;border-left:4px solid #7c5cff;border-bottom:none;
+  padding:7px 12px;border-radius:4px;font-size:1.3em;color:#4c3a8c;}
+h3{color:#6d28d9;border-left:3px solid #cbb8ff;border-bottom:none;padding-left:9px;}
+strong{color:#5b21b6;}
+a{color:#7c5cff;}
+blockquote{background:#faf7ff;border-left:4px solid var(--quote-border);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:1em 0;color:#66607a;}
+blockquote p{margin:.25em 0;}
+:not(pre)>code{background:#f4efff;color:#6d28d9;}
+.highlight{background:#faf7ff;border-color:#ece8f8;}
+table th{background:#f6f2ff;color:#4c3a8c;}
+ul li::marker{color:#7c5cff;}
+
+table{display:table;width:100%;}
+th,td{word-break:break-word;}

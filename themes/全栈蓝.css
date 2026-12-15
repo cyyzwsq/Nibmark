@@ -1,0 +1,24 @@
+/* Nibmark 主题 · 全栈蓝 —— 工程师味的克制蓝，标题左侧粗条，引用块浅蓝底 */
+:root{
+  --bg:#ffffff; --fg:#333a45; --sub:#8a93a0; --line:#e2e9f3;
+  --accent:#1677ff; --code-bg:#eef4ff; --code-fg:#0b3d91;
+  --quote-border:#1677ff; --quote-fg:#4a5568; --th-bg:#e8f1ff; --mermaid-bg:#f7fbff;
+}
+body{background-color:#ffffff;color:#333a45;}
+h1{color:#0b3d91;border-bottom:2px solid #1677ff;padding-bottom:.25em;}
+h2{border-left:5px solid #1677ff;border-bottom:none;padding-left:11px;color:#0b3d91;}
+h3{color:#1677ff;}
+strong{color:#0b3d91;}
+a{color:#1677ff;}
+blockquote{background:#f2f7ff;border-left:4px solid var(--quote-border);border-radius:0 6px 6px 0;
+  padding:12px 16px;margin:1em 0;color:#4a5568;}
+blockquote p{margin:.25em 0;}
+:not(pre)>code{background:#eaf2ff;color:#1d4ed8;}
+.highlight{background:#f7fbff;border-color:#dfe9f7;}
+table th{background:#e8f1ff;color:#0b3d91;border-color:#d3e2f7;}
+table td{border-color:#e2e9f3;}
+ul li::marker{color:#1677ff;}
+ol li::marker{color:#1677ff;}
+
+table{display:table;width:100%;}
+th,td{word-break:break-word;}

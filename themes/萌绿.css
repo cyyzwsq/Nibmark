@@ -1,0 +1,24 @@
+/* Nibmark 主题 · 萌绿 —— 清爽绿，标题虚线收尾，引用块薄荷底 */
+:root{
+  --bg:#ffffff; --fg:#37413a; --sub:#8a968d; --line:#e3efe5;
+  --accent:#2e9e50; --code-bg:#f2faf3; --code-fg:#1b5e20;
+  --quote-border:#4caf50; --quote-fg:#4f5f52; --th-bg:#f1faf3; --mermaid-bg:#f8fdf9;
+}
+body{background-color:#ffffff;color:#37413a;}
+h1{color:#1b5e20;border-bottom:2px dashed #a5d6a7;padding-bottom:.25em;}
+h2{border-left:4px solid #66bb6a;border-bottom:none;padding-left:10px;color:#2e7d32;}
+h3{color:#43a047;}
+strong{color:#1b5e20;}
+a{color:#2e9e50;}
+blockquote{background:#f3fbf4;border-left:4px solid var(--quote-border);border-radius:0 6px 6px 0;
+  padding:12px 16px;margin:1em 0;color:#4f5f52;}
+blockquote p{margin:.25em 0;}
+:not(pre)>code{background:#eef9ef;color:#1b5e20;}
+.highlight{background:#f8fdf9;border-color:#e0f0e3;}
+table th{background:#f1faf3;color:#2e7d32;}
+hr{border-top:1px dashed #cfe8d3;}
+ul li::marker{color:#66bb6a;}
+ol li::marker{color:#66bb6a;}
+
+table{display:table;width:100%;}
+th,td{word-break:break-word;}
