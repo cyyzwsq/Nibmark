@@ -188,7 +188,7 @@ pyinstaller --noconfirm --windowed --name Nibmark ^
 
 ### 做成安装包（Setup.exe）
 
-已编好的安装包：`Nibmark-Setup-1.4.0.exe`，115 MB（437 MB 运行时用 LZMA2 压到 115 MB）。
+已编好的安装包：`Nibmark-Setup-1.0.0.exe`，115 MB（437 MB 运行时用 LZMA2 压到 115 MB）。
 
 自己机器上重做一遍：
 
