@@ -1,0 +1,55 @@
+/*
+ * 代码高亮配色模板（示例文件）
+ * ---------------------------------------------
+ * 这个文件名是「示例模板」，不对应任何主题，所以默认不会生效。
+ * 想改某个主题的代码配色，复制本文件并改成主题名，例如：
+ *      dracula.css  → 选中 Dracula 主题时自动生效
+ *      github.css   → 选中 GitHub 主题时自动生效
+ *      default.css  → 所有主题的兜底配色
+ *
+ * 主题名 = 下拉框里显示的名字（内置主题用英文小写名，自定义主题用 css 文件名）。
+ *
+ * 选择器基于 Pygments 生成的 class，改完点工具栏「刷新高亮预览」即可看到效果，
+ * 下方「代码高亮预览」面板会实时显示。
+ *
+ * 常用 token：
+ *   .highlight           代码块整体
+ *   .highlight pre       代码区
+ *   .highlight .k        关键字    def / if / return
+ *   .highlight .kn       关键字命名 import / from
+ *   .highlight .s, .s1, .s2   字符串
+ *   .highlight .c, .c1   注释
+ *   .highlight .n        普通变量名
+ *   .highlight .nf       函数名
+ *   .highlight .nc       类名
+ *   .highlight .mi, .m   数字
+ *   .highlight .o        运算符
+ *   .highlight .nd       装饰器 @dataclass
+ *   .highlight .fm       方法调用
+ */
+
+/* 取消下面注释即可覆盖，颜色请按所选主题自行调整 */
+
+/*
+.highlight { background: #21222c; }
+.highlight pre { color: #f8f8f2; }
+
+.highlight .k,
+.highlight .kn,
+.highlight .kd   { color: #ff79c6; font-weight: 600; }
+.highlight .s,
+.highlight .s1,
+.highlight .s2,
+.highlight .sb   { color: #f1fa8c; }
+.highlight .c,
+.highlight .c1,
+.highlight .cm   { color: #6272a4; font-style: italic; }
+.highlight .nf,
+.highlight .fm   { color: #50fa7b; }
+.highlight .nc   { color: #8be9fd; }
+.highlight .mi,
+.highlight .mf,
+.highlight .m    { color: #bd93f9; }
+.highlight .o    { color: #ff79c6; }
+.highlight .nd   { color: #f1fa8c; }
+*/

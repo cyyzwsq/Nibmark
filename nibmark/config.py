@@ -1,0 +1,60 @@
+﻿# -*- coding: utf-8 -*-
+"""路径、全局常量与偏好键名。
+
+三种运行形态下路径的取法：
+  - 源码运行：项目根 = nibmark 包的上一级（libs/、themes/ 都在这里）
+  - PyInstaller 打包：RES_DIR = _MEIPASS（只读，libs 打在里面），WORK_DIR = exe 目录
+  - 安装到 Program Files：程序目录不可写时，主题目录退到 %APPDATA%
+"""
+import os
+import sys
+from pathlib import Path
+
+APP_NAME = "Nibmark"
+__version__ = "1.0.0"
+
+# QSettings 身份。
+SETTINGS_ORG = "Nibmark"
+SETTINGS_APP = "Nibmark"
+
+FROZEN = getattr(sys, "frozen", False)
+_PKG_DIR = Path(__file__).resolve().parent
+_PROJ_DIR = _PKG_DIR.parent
+
+RES_DIR = Path(getattr(sys, "_MEIPASS", _PROJ_DIR))
+WORK_DIR = Path(sys.executable).resolve().parent if FROZEN else _PROJ_DIR
+
+
+def user_data_dir() -> Path:
+    base = os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME")
+    if base:
+        return Path(base) / "Nibmark"
+    return Path.home() / ".nibmark"
+
+
+def pick_writable(preferred: Path, fallback: Path) -> Path:
+    """优先用程序目录（绿色版），不可写则退回用户目录（安装版）。"""
+    for folder in (preferred, fallback):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            probe = folder / ".write_probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+            return folder
+        except Exception:
+            continue
+    return fallback
+
+
+THEME_DIR = pick_writable(WORK_DIR / "themes", user_data_dir() / "themes")
+HIGHLIGHT_DIR = THEME_DIR / "highlight"
+
+CDN = "https://fastly.jsdelivr.net/npm"
+KATEX_VER = "0.16.11"
+MERMAID_VER = "10.9.1"
+
+# ---- 偏好键名（QSettings）----
+KEY_THEME = "theme"
+KEY_IMAGE_MODE = "images/mode"          # doc_assets | doc_folder | custom
+KEY_IMAGE_DIR = "images/dir"            # 自定义目录
+KEY_IMAGE_NAMING = "images/naming"      # uuid | time | original

@@ -1,0 +1,22 @@
+﻿#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Nibmark 启动入口（薄壳）。
+
+真正的代码在 nibmark/ 包里：
+    config.py   路径与常量
+    themes.py   11 套主题 + 界面 QSS
+    render.py   Markdown -> HTML 管线
+    images.py   图片落盘策略（存放位置可配）
+    settings_dialog.py  设置对话框
+    window.py   主窗口
+    app.py      QApplication 装配
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from nibmark.app import main
+
+if __name__ == "__main__":
+    main()

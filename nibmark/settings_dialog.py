@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""偏好设置对话框：目前只有「图片」一页。"""
+import os
+from pathlib import Path
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QDialogButtonBox,
+                             QFileDialog, QGridLayout, QHBoxLayout, QLabel,
+                             QLineEdit, QPushButton, QRadioButton, QVBoxLayout,
+                             QWidget)
+
+from .images import (MODE_CUSTOM, MODE_DOC_ASSETS, MODE_DOC_FOLDER,
+                     MODE_LABELS, NAMING_LABELS, NAMING_UUID)
+
+
+class SettingsDialog(QDialog):
+    """返回值用 image_settings() 取。"""
+
+    def __init__(self, parent=None, mode=MODE_DOC_ASSETS, folder="",
+                 naming=NAMING_UUID):
+        super().__init__(parent)
+        self.setWindowTitle("设置")
+        self.setMinimumWidth(540)
+        self.setModal(True)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 14, 18, 12)
+        root.setSpacing(10)
+
+        root.addWidget(self._tip("插入图片（粘贴截图、拖入文件、菜单插入）时，"
+                                 "图片存到哪里。"))
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 2, 0, 0)
+        grid.setVerticalSpacing(6)
+        grid.setHorizontalSpacing(10)
+
+        self._group = QButtonGroup(self)
+        self._radios = {}
+        for row, (key, label, desc) in enumerate(MODE_LABELS):
+            rb = QRadioButton(label)
+            rb.setChecked(key == mode)
+            rb.toggled.connect(self._sync_enabled)
+            self._group.addButton(rb)
+            self._radios[key] = rb
+            grid.addWidget(rb, row, 0, Qt.AlignmentFlag.AlignTop)
+            hint = QLabel(desc)
+            hint.setObjectName("hintLabel")
+            hint.setWordWrap(True)
+            grid.addWidget(hint, row, 1)
+
+        root.addLayout(grid)
+
+        self.folder_edit = QLineEdit(folder)
+        self.folder_edit.setPlaceholderText("例如 D:/Pictures/md 或 %USERPROFILE%/图片/md")
+        self.browse_btn = QPushButton("浏览…")
+        self.browse_btn.clicked.connect(self._browse)
+        row = QHBoxLayout()
+        row.setContentsMargins(20, 0, 0, 0)
+        row.addWidget(QLabel("目录"))
+        row.addWidget(self.folder_edit, 1)
+        row.addWidget(self.browse_btn)
+        root.addLayout(row)
+
+        name_row = QHBoxLayout()
+        name_row.setContentsMargins(20, 6, 0, 0)
+        name_row.addWidget(QLabel("文件名"))
+        self.naming_combo = QComboBox()
+        for key, label, desc in NAMING_LABELS:
+            self.naming_combo.addItem(label, key)
+            self.naming_combo.setItemData(self.naming_combo.count() - 1, desc,
+                                          Qt.ItemDataRole.ToolTipRole)
+        idx = self.naming_combo.findData(naming)
+        self.naming_combo.setCurrentIndex(max(idx, 0))
+        name_row.addWidget(self.naming_combo, 1)
+        root.addLayout(name_row)
+
+        self.note = QLabel("")
+        self.note.setObjectName("hintLabel")
+        self.note.setWordWrap(True)
+        root.addWidget(self.note)
+
+        root.addStretch(1)
+
+        box = QDialogButtonBox()
+        self.reset_btn = box.addButton("恢复默认", QDialogButtonBox.ButtonRole.ResetRole)
+        box.addButton("确定", QDialogButtonBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
+        self.reset_btn.clicked.connect(self._reset)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        root.addWidget(box)
+
+        self._sync_enabled()
+
+    # ---------------------------------------------------------------- 内部
+    def _tip(self, text):
+        lb = QLabel(text)
+        lb.setObjectName("hintLabel")
+        lb.setWordWrap(True)
+        return lb
+
+    def _current_mode(self):
+        for key, rb in self._radios.items():
+            if rb.isChecked():
+                return key
+        return MODE_DOC_ASSETS
+
+    def _sync_enabled(self):
+        custom = self._current_mode() == MODE_CUSTOM
+        self.folder_edit.setEnabled(custom)
+        self.browse_btn.setEnabled(custom)
+        if custom:
+            self.note.setText("链接会按图片与文档的相对关系自动计算；"
+                              "如果图片在另一个盘，会自动写成绝对路径。")
+        elif self._current_mode() == MODE_DOC_FOLDER:
+            self.note.setText("每篇文档一个同名文件夹，把 note.md 和 note.assets "
+                              "一起拷走就能移动。")
+        else:
+            self.note.setText("最省事的做法：图片和文档放在一起，"
+                              "整个目录拷走图片也不会丢。")
+
+    def _browse(self):
+        start = self.folder_edit.text().strip() or str(Path.home())
+        d = QFileDialog.getExistingDirectory(self, "选择图片目录", start)
+        if d:
+            self.folder_edit.setText(str(Path(d)))
+
+    def _reset(self):
+        self._radios[MODE_DOC_ASSETS].setChecked(True)
+        self.folder_edit.clear()
+        self.naming_combo.setCurrentIndex(0)
+        self._sync_enabled()
+
+    # ---------------------------------------------------------------- 结果
+    def image_settings(self):
+        mode = self._current_mode()
+        folder = ""
+        if mode == MODE_CUSTOM:
+            folder = os.path.expandvars(self.folder_edit.text().strip())
+        naming = self.naming_combo.currentData() or NAMING_UUID
+        return mode, folder, naming
