@@ -1,4 +1,4 @@
-﻿# Nibmark —— 本地桌面版 Markdown 编辑器
+# Nibmark —— 本地桌面版 Markdown 编辑器
 
 > **Nibmark** = nib（笔尖）+ mark（标记）。笔尖在纸上留下一道标记，就是写 Markdown 这件事本身。中文可叫「笔锋」。
 >
