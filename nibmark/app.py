@@ -4,8 +4,9 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtGui import QIcon
 
-from .config import APP_NAME, SETTINGS_ORG
+from .config import APP_NAME, RES_DIR, SETTINGS_ORG
 from .window import NibmarkWindow
 
 
@@ -14,6 +15,11 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(SETTINGS_ORG)
+    icon_path = RES_DIR / "app.ico"
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
+    elif sys.platform.startswith("win"):
+        app.setWindowIcon(QIcon(sys.executable))
     win = NibmarkWindow()
     win.show()
 

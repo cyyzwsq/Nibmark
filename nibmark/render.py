@@ -6,6 +6,7 @@
 """
 import html
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 import markdown
@@ -43,7 +44,7 @@ def resolve_assets():
 # 三、Markdown → HTML（占位符保护代码块与公式）
 # =====================================================================
 
-_FENCE_RE = re.compile(r"^```([^\n`]*)\n(.*?)^```[ \t]*$", re.S | re.M)
+_FENCE_RE = re.compile(r"^```([^\r\n`]*)\r?\n(.*?)^```[ \t]*\r?$", re.S | re.M)
 _MATH_BLOCK_DOLLAR = re.compile(r"\$\$(.+?)\$\$", re.S)
 _MATH_BLOCK_BRACKET = re.compile(r"\\\[(.+?)\\\]", re.S)
 _MATH_INLINE_DOLLAR = re.compile(r"(?<![\\$])\$([^\n$]+?)\$(?!\$)")
@@ -56,6 +57,96 @@ _LANG_ALIAS = {
     "md": "markdown", "json5": "json", "htm": "html",
 }
 _PLAIN_LANGS = {"", "text", "plain", "plaintext", "txt", "none"}
+
+_SAFE_TAGS = {
+    "a", "article", "b", "blockquote", "br", "code", "div", "em",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "kbd",
+    "li", "ol", "p", "pre", "s", "span", "strong", "sub", "sup",
+    "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul",
+}
+_VOID_TAGS = {"br", "hr", "img"}
+_SAFE_ATTRS = {
+    "a": {"href", "title"},
+    "img": {"src", "alt", "title", "width", "height"},
+    "th": {"colspan", "rowspan", "align"},
+    "td": {"colspan", "rowspan", "align"},
+}
+_GLOBAL_ATTRS = {"class", "id", "data-tex"}
+_BLOCKED_TAGS = {"script", "style", "iframe", "object", "embed", "form", "input",
+                 "button", "textarea", "select", "option", "link", "meta", "base"}
+
+
+class _HTMLSanitizer(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.blocked_depth = 0
+
+    @staticmethod
+    def _safe_url(value, allow_data=False):
+        raw = (value or "").strip()
+        lowered = raw.lower()
+        if lowered.startswith(("javascript:", "vbscript:", "file:", "data:")):
+            if allow_data and lowered.startswith("data:image/"):
+                return raw
+            return ""
+        return raw
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag in _BLOCKED_TAGS:
+            self.blocked_depth += 1
+            return
+        if self.blocked_depth:
+            return
+        if tag not in _SAFE_TAGS:
+            return
+
+        safe_attrs = []
+        allowed = _SAFE_ATTRS.get(tag, set()) | _GLOBAL_ATTRS
+        for name, value in attrs:
+            name = name.lower()
+            if not name.startswith("on") and name in allowed and value is not None:
+                if name in {"href", "src"}:
+                    value = self._safe_url(value, allow_data=(tag == "img"))
+                    if not value:
+                        continue
+                safe_attrs.append((name, value))
+
+        rendered = "".join(
+            ' %s="%s"' % (name, html.escape(value, quote=True))
+            for name, value in safe_attrs
+        )
+        self.parts.append("<%s%s>" % (tag, rendered))
+
+    def handle_startendtag(self, tag, attrs):
+        if tag.lower() in _BLOCKED_TAGS:
+            return
+        self.handle_starttag(tag, attrs)
+        if tag.lower() not in _VOID_TAGS:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag in _BLOCKED_TAGS:
+            if self.blocked_depth:
+                self.blocked_depth -= 1
+            return
+        if self.blocked_depth:
+            return
+        if tag in _SAFE_TAGS and tag not in _VOID_TAGS:
+            self.parts.append("</%s>" % tag)
+
+    def handle_data(self, data):
+        if not self.blocked_depth:
+            self.parts.append(html.escape(data))
+
+
+def sanitize_html(html_text):
+    parser = _HTMLSanitizer()
+    parser.feed(html_text or "")
+    parser.close()
+    return "".join(parser.parts)
 
 
 def _code_html(lang: str, body: str) -> str:
@@ -132,10 +223,11 @@ def _flatten(tokens, out):
 def render_markdown(md_text):
     """返回 (html_body, [(level, title, anchor)])"""
     stash = {}
-    prepared = extract_blocks(md_text or "", stash)
+    text = (md_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    prepared = extract_blocks(text, stash)
     md = markdown.Markdown(extensions=["extra", "toc", "sane_lists"])
     body = restore_blocks(md.convert(prepared), stash)
-    return body, _flatten(getattr(md, "toc_tokens", []), [])
+    return sanitize_html(body), _flatten(getattr(md, "toc_tokens", []), [])
 
 
 # ---------- Pygments 样式（按主题缓存） ----------
@@ -226,7 +318,7 @@ _INIT_JS = """
         mermaid.initialize({
           startOnLoad: false,
           theme: dark ? 'dark' : 'default',
-          securityLevel: 'loose',
+          securityLevel: 'strict',
           flowchart: { useMaxWidth: true },
           fontFamily: 'inherit'
         });

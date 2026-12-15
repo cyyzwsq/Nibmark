@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from PyQt6.QtCore import QDir, QSettings, QSize, Qt, QTimer, QUrl
-from PyQt6.QtGui import (QAction, QActionGroup, QColor, QFileSystemModel, QFont,
+from PyQt6.QtGui import (QAction, QActionGroup, QColor, QFileSystemModel, QFont, QIcon,
                          QImage, QKeySequence, QTextCharFormat, QTextCursor,
                          QTextDocument)
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
@@ -22,7 +22,7 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView
 
 from .config import (APP_NAME, HIGHLIGHT_DIR, KEY_IMAGE_DIR, KEY_IMAGE_MODE,
                      KEY_IMAGE_NAMING, KEY_THEME, SETTINGS_APP,
-                     SETTINGS_ORG, THEME_DIR, WORK_DIR, __version__)
+                     SETTINGS_ORG, THEME_DIR, WORK_DIR, RES_DIR, __version__)
 from .images import MODE_DOC_ASSETS, copy_file, save_bytes
 from .render import (HAS_PYGMENTS, page_html, render_markdown, resolve_assets,
                      theme_css)
@@ -72,10 +72,16 @@ class NibmarkWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
+        icon_path = RES_DIR / "app.ico"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
+        elif sys.platform.startswith("win"):
+            self.setWindowIcon(QIcon(sys.executable))
         self.resize(1380, 920)
 
         self.settings = _make_settings()
         self.current_file = None
+        self._dirty = False
         self.theme_name = self.settings.value(KEY_THEME, "default")
         if self.theme_name not in THEMES:
             self.theme_name = "default"
@@ -108,6 +114,7 @@ class NibmarkWindow(QMainWindow):
         self.preview.loadFinished.connect(self._on_preview_loaded)
 
         self.editor.setPlainText(SAMPLE_DOC)
+        self._dirty = False
         self.apply_theme()
         self.render_now()
 
@@ -253,11 +260,16 @@ class NibmarkWindow(QMainWindow):
         page = self.preview.page()
         try:
             s = page.settings()
-            for attr in ("LocalContentCanAccessFileUrls",
-                         "LocalContentCanAccessRemoteUrls",
+            for attr in ("LocalContentCanAccessRemoteUrls",
                          "JavascriptEnabled"):
                 if hasattr(QWebEngineSettings.WebAttribute, attr):
-                    s.setAttribute(getattr(QWebEngineSettings.WebAttribute, attr), True)
+                    enabled = attr == "JavascriptEnabled"
+                    s.setAttribute(getattr(QWebEngineSettings.WebAttribute, attr), enabled)
+            if hasattr(QWebEngineSettings.WebAttribute, "LocalContentCanAccessFileUrls"):
+                s.setAttribute(
+                    QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,
+                    True,
+                )
         except Exception:
             pass
 
@@ -621,6 +633,7 @@ class NibmarkWindow(QMainWindow):
 
     # ------------------------------------------------------------ 渲染
     def on_text_changed(self):
+        self._dirty = True
         self.render_timer.start()
         if self.find_bar.isVisible() and self.find_edit.text():
             self.highlight_matches()
@@ -996,13 +1009,44 @@ class NibmarkWindow(QMainWindow):
             self.editor.textCursor().insertText(mime.text())
 
     # ------------------------------------------------------------ 文件
+    def _confirm_discard(self):
+        if not getattr(self, "_dirty", False):
+            return True
+        name = Path(self.current_file).name if self.current_file else "未命名文档"
+        reply = QMessageBox.question(
+            self,
+            "保存更改？",
+            f"{name} 中有未保存的更改。",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if reply == QMessageBox.StandardButton.Cancel:
+            return False
+        if reply == QMessageBox.StandardButton.Discard:
+            self._dirty = False
+            return True
+        return self.save_file()
+
+    def closeEvent(self, event):
+        if not self._confirm_discard():
+            event.ignore()
+            return
+        event.accept()
+
     def new_file(self):
+        if not self._confirm_discard():
+            return
         self.editor.clear()
         self.current_file = None
+        self._dirty = False
         self.setWindowTitle(APP_NAME)
         self.render_now()
 
     def load_path(self, path):
+        if getattr(self, "_dirty", False) and not self._confirm_discard():
+            return False
         try:
             with open(path, "r", encoding="utf-8") as f:
                 content = f.read()
@@ -1014,6 +1058,7 @@ class NibmarkWindow(QMainWindow):
             return False
         self.current_file = path
         self.editor.setPlainText(content)
+        self._dirty = False
         self.setWindowTitle(f"{Path(path).name} - {APP_NAME}")
         self.reveal_in_tree(path)
         self.render_now()
@@ -1086,6 +1131,7 @@ class NibmarkWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "保存失败", str(e))
             return False
+        self._dirty = False
         self.statusBar().showMessage(f"已保存 {Path(self.current_file).name}", 2500)
         self.render_now()
         return True
@@ -1096,11 +1142,18 @@ class NibmarkWindow(QMainWindow):
             return False
         if not path.lower().endswith((".md", ".markdown")):
             path += ".md"
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.current_text())
+        except Exception as e:
+            QMessageBox.critical(self, "保存失败", str(e))
+            return False
         self.current_file = path
-        ok = self.save_file()
-        if ok:
-            self.setWindowTitle(f"{Path(path).name} - {APP_NAME}")
-        return ok
+        self._dirty = False
+        self.setWindowTitle(f"{Path(path).name} - {APP_NAME}")
+        self.statusBar().showMessage(f"已保存 {Path(path).name}", 2500)
+        self.render_now()
+        return True
 
     def export_pdf(self):
         path, _ = QFileDialog.getSaveFileName(self, "导出 PDF", "output.pdf", "PDF (*.pdf)")

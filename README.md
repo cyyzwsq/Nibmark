@@ -174,7 +174,7 @@ md_editor/
 ```bat
 pip install pyinstaller
 pyinstaller --noconfirm --windowed --name Nibmark ^
-  --add-data "libs;libs" main.py
+  --add-data "libs;libs" --add-data "app.ico;." main.py
 ```
 
 产物在 `dist\Nibmark\Nibmark.exe`，**整个 `Nibmark` 文件夹一起发**。
@@ -200,7 +200,15 @@ py -3 -m PyInstaller --noconfirm --windowed --name Nibmark ^
 rem 删掉 DevTools 调试资源，省 84 MB
 del /q dist\Nibmark\_internal\PyQt6\Qt6\resources\qtwebengine_devtools_*
 
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" setup.iss
+rem 优先使用 PATH 中的 ISCC，也兼容默认安装位置
+where ISCC.exe >nul 2>nul
+if not errorlevel 1 (
+  ISCC.exe setup.iss
+) else if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" (
+  "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" setup.iss
+) else (
+  "%LocalAppData%\Programs\Inno Setup 6\ISCC.exe" setup.iss
+)
 ```
 
 安装包特性：
