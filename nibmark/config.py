@@ -46,6 +46,9 @@ def pick_writable(preferred: Path, fallback: Path) -> Path:
     return fallback
 
 
+# 内置只读 CSS 主题（源码运行与开发目录相同；打包后随 libs 一起放进 _internal/themes）
+BUILTIN_THEME_DIR = RES_DIR / "themes"
+
 THEME_DIR = pick_writable(WORK_DIR / "themes", user_data_dir() / "themes")
 HIGHLIGHT_DIR = THEME_DIR / "highlight"
 

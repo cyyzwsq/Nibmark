@@ -81,5 +81,4 @@ Root: HKCU; Subkey: "Software\Classes\.md\OpenWithProgids"; ValueType: string; V
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "立即启动 {#AppName}"; Flags: nowait postinstall skipifsilent
 
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}\themes"
+; 不设置 UninstallDelete：{app}\themes 里只放用户自己的主题，卸载时保留

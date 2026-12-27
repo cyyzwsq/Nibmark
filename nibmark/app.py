@@ -3,8 +3,8 @@
 import sys
 from pathlib import Path
 
-from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import QApplication
 
 from .config import APP_NAME, RES_DIR, SETTINGS_ORG
 from .window import NibmarkWindow

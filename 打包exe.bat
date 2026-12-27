@@ -17,7 +17,7 @@ echo [3/4] 开始打包 ...
 %PY% -m PyInstaller --noconfirm --windowed --name Nibmark ^
   --icon app.ico ^
   --exclude-module tkinter --exclude-module PIL --exclude-module numpy ^
-  --add-data "libs;libs" --add-data "app.ico;." main.py
+  --add-data "libs;libs" --add-data "themes;themes" --add-data "app.ico;." main.py
 if errorlevel 1 goto :fail
 
 echo [4/4] 删掉用不到的调试资源（省 83 MB）...

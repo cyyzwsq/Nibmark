@@ -4,22 +4,29 @@
 围栏代码块与公式先抽成占位符，交给 markdown 库处理正文，
 再还原成真实标签，避免下划线和星号被当成强调吃掉。
 """
+import functools
 import html
 import re
+import uuid
 from html.parser import HTMLParser
-from pathlib import Path
 
 import markdown
 
-from .config import RES_DIR, CDN, KATEX_VER, MERMAID_VER
+from .config import CDN, KATEX_VER, MERMAID_VER, RES_DIR
 
 try:
     from pygments import highlight as pyg_highlight
-    from pygments.lexers import get_lexer_by_name, TextLexer
     from pygments.formatters import HtmlFormatter
+    from pygments.lexers import TextLexer, get_lexer_by_name
     HAS_PYGMENTS = True
 except ImportError:  # pragma: no cover
     HAS_PYGMENTS = False
+
+# 复用实例（见 _formatter / _markdown / _lexer_for）
+_FMT = None
+_MD = None
+_LEXERS = {}
+
 
 def resolve_assets():
     """libs/ 齐全则用本地文件，否则回落 CDN。"""
@@ -44,11 +51,20 @@ def resolve_assets():
 # 三、Markdown → HTML（占位符保护代码块与公式）
 # =====================================================================
 
-_FENCE_RE = re.compile(r"^```([^\r\n`]*)\r?\n(.*?)^```[ \t]*\r?$", re.S | re.M)
+# 围栏代码：支持 ``` 与 ~~~，允许缩进（列表内代码块）；闭合围栏字符与长度与开始一致
+_FENCE_RE = re.compile(
+    r"^[ \t]{0,4}(?P<fence>`{3,}|~{3,})[ \t]*(?P<lang>[^\r\n`~]*)\r?\n"
+    r"(?P<body>.*?)^[ \t]{0,4}(?P=fence)[ \t]*\r?$",
+    re.S | re.M,
+)
+# 行内代码：起止反引号串长度一致，支持 ``a`b`` 这类内含反引号的写法
+_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)")
 _MATH_BLOCK_DOLLAR = re.compile(r"\$\$(.+?)\$\$", re.S)
 _MATH_BLOCK_BRACKET = re.compile(r"\\\[(.+?)\\\]", re.S)
-_MATH_INLINE_DOLLAR = re.compile(r"(?<![\\$])\$([^\n$]+?)\$(?!\$)")
-_MATH_INLINE_PAREN = re.compile(r"\\\((.+?)\\\)", re.S)
+# 行内公式：$...$ 按 Pandoc 习惯排除货币（起始 $ 后非空格，结尾 $ 前非空格且后非数字），不跨行
+_MATH_INLINE = re.compile(
+    r"(?<![\\$])\$(?!\s)([^\n$]+?)(?<!\s)\$(?!\d)|\\\(([^\n]+?)\\\)"
+)
 
 _LANG_ALIAS = {
     "js": "javascript", "ts": "typescript", "py": "python", "sh": "bash",
@@ -85,9 +101,12 @@ class _HTMLSanitizer(HTMLParser):
     @staticmethod
     def _safe_url(value, allow_data=False):
         raw = (value or "").strip()
-        lowered = raw.lower()
-        if lowered.startswith(("javascript:", "vbscript:", "file:", "data:")):
-            if allow_data and lowered.startswith("data:image/"):
+        # 浏览器解析 scheme 时会忽略 tab / 换行 / 控制字符，判定时先全部剥掉防绕过
+        compact = re.sub(r"[\x00-\x20]+", "", raw).lower()
+        if compact.startswith(("javascript:", "vbscript:", "file:", "data:")):
+            if allow_data and re.match(
+                r"data:image/(?:png|jpeg|jpg|gif|webp);", compact
+            ):
                 return raw
             return ""
         return raw
@@ -149,7 +168,9 @@ def sanitize_html(html_text):
     return "".join(parser.parts)
 
 
+@functools.lru_cache(maxsize=256)
 def _code_html(lang: str, body: str) -> str:
+    """代码块高亮按 (语言, 源码) 缓存；长文档里没改过的代码块不再每次重算 Pygments。"""
     raw = (lang or "").strip()
     real = _LANG_ALIAS.get(raw.lower(), raw.lower())
     badge = html.escape(raw.lower() or "code")
@@ -158,29 +179,64 @@ def _code_html(lang: str, body: str) -> str:
         return ('<div class="code-wrap"><span class="code-lang">%s</span>'
                 "<pre><code>%s</code></pre></div>" % (badge, html.escape(body)))
 
+    return ('<div class="code-wrap"><span class="code-lang">%s</span>%s</div>'
+            % (badge, pyg_highlight(body, _lexer_for(real), _formatter())))
+
+
+def _lexer_for(name: str):
+    """lexer 构造要走一遍插件查找，按语言名缓存起来。"""
     try:
-        lexer = get_lexer_by_name(real, stripnl=False, ensurenl=False)
+        return _LEXERS[name]
+    except KeyError:
+        pass
+    try:
+        lexer = get_lexer_by_name(name, stripnl=False, ensurenl=False)
     except Exception:
         lexer = TextLexer(stripnl=False, ensurenl=False)
-
-    fmt = HtmlFormatter(cssclass="highlight", nowrap=False, noclasses=False)
-    return ('<div class="code-wrap"><span class="code-lang">%s</span>%s</div>'
-            % (badge, pyg_highlight(body, lexer, fmt)))
+    _LEXERS[name] = lexer
+    return lexer
 
 
-def extract_blocks(text, stash):
-    """把围栏代码与公式换成占位符，避免被 markdown 洗掉。"""
+def _formatter():
+    """HtmlFormatter 构造成本不低，全局复用一份。"""
+    global _FMT
+    if _FMT is None:
+        _FMT = HtmlFormatter(cssclass="highlight", nowrap=False, noclasses=False)
+    return _FMT
+
+
+def _markdown():
+    """复用同一个 Markdown 实例（每次 convert 前 reset）。"""
+    global _MD
+    if _MD is None:
+        _MD = markdown.Markdown(extensions=["extra", "toc", "sane_lists"])
+    return _MD
+
+
+def _sub_outside_code(pattern, repl, text):
+    """只在行内代码之外做替换，`$x$` 这类代码示例不该被当成公式。"""
+    out, pos = [], 0
+    for m in _INLINE_CODE_RE.finditer(text):
+        out.append(pattern.sub(repl, text[pos:m.start()]))
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(pattern.sub(repl, text[pos:]))
+    return "".join(out)
+
+
+def extract_blocks(text, stash, nonce):
+    """把围栏代码与公式换成带随机后缀的占位符，避免被 markdown 洗掉或与正文撞车。"""
 
     def key(prefix):
-        return "@@%s%d@@" % (prefix, len(stash))
+        return "@@%s_%s%d@@" % (nonce, prefix, len(stash))
 
     def code_repl(m):
-        lang = m.group(1) or ""
+        lang = m.group("lang") or ""
         k = key("CB")
         if lang.strip().lower() == "mermaid":
-            stash[k] = '<div class="mermaid">%s</div>' % html.escape(m.group(2))
+            stash[k] = '<div class="mermaid">%s</div>' % html.escape(m.group("body"))
         else:
-            stash[k] = _code_html(lang, m.group(2))
+            stash[k] = _code_html(lang, m.group("body"))
         return "\n\n" + k + "\n\n"
 
     text = _FENCE_RE.sub(code_repl, text)
@@ -196,20 +252,29 @@ def extract_blocks(text, stash):
 
     def inline_math(m):
         k = key("MI")
+        tex = m.group(1) if m.group(1) is not None else m.group(2)
         stash[k] = ('<span class="math-inline" data-tex="%s"></span>'
-                    % html.escape(m.group(1), quote=True))
+                    % html.escape(tex, quote=True))
         return k
 
-    text = _MATH_INLINE_DOLLAR.sub(inline_math, text)
-    text = _MATH_INLINE_PAREN.sub(inline_math, text)
+    text = _sub_outside_code(_MATH_INLINE, inline_math, text)
     return text
 
 
-def restore_blocks(body, stash):
-    for k, v in stash.items():
-        body = re.sub(r"<p>\s*" + re.escape(k) + r"\s*</p>", lambda m, val=v: val, body)
-        body = body.replace(k, v)
-    return body
+def restore_blocks(body, stash, nonce):
+    """一次扫描还原全部占位符。"""
+    if not stash:
+        return body
+    pattern = re.compile(
+        r"<p>\s*(@@%s_(?:CB|MB|MI)\d+@@)\s*</p>|(@@%s_(?:CB|MB|MI)\d+@@)"
+        % (re.escape(nonce), re.escape(nonce))
+    )
+
+    def repl(m):
+        key = m.group(1) or m.group(2)
+        return stash.get(key, key)
+
+    return pattern.sub(repl, body)
 
 
 def _flatten(tokens, out):
@@ -224,9 +289,13 @@ def render_markdown(md_text):
     """返回 (html_body, [(level, title, anchor)])"""
     stash = {}
     text = (md_text or "").replace("\r\n", "\n").replace("\r", "\n")
-    prepared = extract_blocks(text, stash)
-    md = markdown.Markdown(extensions=["extra", "toc", "sane_lists"])
-    body = restore_blocks(md.convert(prepared), stash)
+    nonce = uuid.uuid4().hex[:10]
+    while nonce in text:                      # 极小概率撞上用户原文时换一个
+        nonce = uuid.uuid4().hex[:10]
+    prepared = extract_blocks(text, stash, nonce)
+    md = _markdown()
+    md.reset()
+    body = restore_blocks(md.convert(prepared), stash, nonce)
     return sanitize_html(body), _flatten(getattr(md, "toc_tokens", []), [])
 
 
@@ -241,7 +310,7 @@ def pygments_css(style_name: str) -> str:
         return _PYG_CACHE[style_name]
     try:
         raw = HtmlFormatter(style=style_name).get_style_defs(".highlight")
-        lines = [l for l in raw.splitlines() if "background" not in l]
+        lines = [line for line in raw.splitlines() if "background" not in line]
         css = "\n".join(lines)
     except Exception:
         css = ""
@@ -289,6 +358,12 @@ img{max-width:100%;border-radius:6px;}
 .code-wrap>pre{margin:0;background:var(--code-bg);border:1px solid var(--line);border-radius:8px;
   padding:16px 18px;overflow-x:auto;font:13.5px/1.62 Consolas,"SF Mono",Menlo,monospace;}
 .code-wrap>pre code{background:none;padding:0;color:var(--fg);}
+@media print{
+  body{background:#ffffff !important;color:#1f2328 !important;padding:0;}
+  article{max-width:none;}
+  a{color:#1f2328;}
+  .mermaid,.highlight,.code-wrap,blockquote,tr{break-inside:avoid;}
+}
 """
 
 _VARS = """
@@ -300,19 +375,33 @@ _VARS = """
 _INIT_JS = """
 (function () {
   var dark = %(dark)s;
-  function runAll() {
-    if (window.katex) {
-      document.querySelectorAll('.math-inline,.math-block').forEach(function (el) {
-        var tex = el.getAttribute('data-tex') || '';
-        if (!tex.trim()) return;
-        try {
-          katex.render(tex, el, {
-            displayMode: el.classList.contains('math-block'),
-            throwOnError: false, strict: false
-          });
-        } catch (e) { el.textContent = tex; }
-      });
+
+  function renderMath(root) {
+    if (!window.katex) return;
+    var nodes = root.querySelectorAll('.math-inline,.math-block');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.getAttribute('data-rendered')) continue;
+      var tex = el.getAttribute('data-tex') || '';
+      if (!tex.replace(/\\s/g, '')) continue;
+      try {
+        katex.render(tex, el, {
+          displayMode: el.classList.contains('math-block'),
+          throwOnError: false, strict: false
+        });
+        el.setAttribute('data-rendered', '1');
+      } catch (e) { el.textContent = tex; }
     }
+  }
+
+  var seq = 0;
+
+  function runAll() {
+    var mySeq = ++seq;
+    window.__nib.renderDone = false;
+    renderMath(document);
+    var jobs = [];
+    if (document.fonts && document.fonts.ready) jobs.push(document.fonts.ready);
     if (window.mermaid) {
       try {
         mermaid.initialize({
@@ -323,10 +412,31 @@ _INIT_JS = """
           fontFamily: 'inherit'
         });
         var nodes = document.querySelectorAll('.mermaid');
-        if (nodes.length) mermaid.run({ nodes: nodes });
+        if (nodes.length) jobs.push(mermaid.run({ nodes: nodes }));
       } catch (e) { console.warn('mermaid failed', e); }
     }
+    Promise.all(jobs.map(function (p) {
+      return Promise.resolve(p).catch(function (e) { console.warn('render failed', e); });
+    })).then(function () {
+      if (mySeq === seq) window.__nib.renderDone = true;
+    });
   }
+
+  // 供 Python 端增量更新：只换正文，不重载 KaTeX / Mermaid 脚本
+  window.__nib = {
+    renderDone: false,
+    update: function (html) {
+      try {
+        var art = document.querySelector('article');
+        if (!art) return false;
+        art.innerHTML = html;
+        runAll();
+        return true;
+      } catch (e) { return false; }
+    },
+    scrollY: function () { return window.scrollY || 0; }
+  };
+
   if (document.readyState === 'loading')
     document.addEventListener('DOMContentLoaded', runAll);
   else runAll();

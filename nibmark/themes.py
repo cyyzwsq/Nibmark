@@ -4,6 +4,7 @@
 主题字典同时驱动界面 QSS、预览 CSS、代码高亮和 Mermaid 底色，
 换主题时整块换掉，不会出现半边亮半边暗。
 """
+import re
 
 THEMES = {
     "default": {
@@ -16,7 +17,7 @@ THEMES = {
         "mermaid_bg": "#ffffff",
     },
     "github": {
-        "label": "GitHub", "dark": False, "pyg": "github-dark",
+        "label": "GitHub", "dark": False, "pyg": "vs",
         "bg": "#ffffff", "panel": "#fbfcfd", "toolbar": "#f6f8fa",
         "fg": "#24292f", "sub": "#656d76", "line": "#d1d9e0",
         "accent": "#0969da", "hover": "#f2f5f8",
@@ -190,20 +191,27 @@ def build_qss(t) -> str:
     QDialogButtonBox QPushButton{min-width:76px;}
     QScrollArea{border:none;background:%(bg)s;}
     """ % t
-from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWebEngineCore import QWebEngineSettings
 
+
+def _parse_rgb(c: str):
+    """把 #rgb / #rrggbb / rgb(r,g,b) 解析成 (r, g, b)，失败抛异常。"""
+    c = (c or "").strip()
+    if c.startswith("#"):
+        h = c.lstrip("#")
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    m = re.match(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)", c, re.I)
+    if m:
+        vals = tuple(min(255, int(v)) for v in m.groups())
+        return vals
+    raise ValueError(c)
 
 
 def blended(bg_hex: str, fg_hex: str, ratio: float) -> str:
     """在 bg 上叠一层 fg，生成 panel / toolbar 这类派生色。"""
     try:
-        def rgb(h):
-            h = h.lstrip("#")
-            if len(h) == 3:
-                h = "".join(c * 2 for c in h)
-            return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-        b, f = rgb(bg_hex), rgb(fg_hex)
+        b, f = _parse_rgb(bg_hex), _parse_rgb(fg_hex)
         mixed = tuple(round(b[i] + (f[i] - b[i]) * ratio) for i in range(3))
         return "#%02x%02x%02x" % mixed
     except Exception:
@@ -212,10 +220,38 @@ def blended(bg_hex: str, fg_hex: str, ratio: float) -> str:
 
 def is_dark_color(c: str) -> bool:
     try:
-        h = c.lstrip("#")
-        if len(h) == 3:
-            h = "".join(ch * 2 for ch in h)
-        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        r, g, b = _parse_rgb(c)
         return (0.299 * r + 0.587 * g + 0.114 * b) < 128
     except Exception:
         return False
+
+
+_URL_RE = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.I)
+
+
+def absolutize_css_urls(css_text: str, base_dir) -> str:
+    """把自定义 CSS 里的相对 url(...) 改写成绝对 file URI。
+
+    CSS 会被内联进预览页，而预览页 baseUrl 是 Markdown 文档目录；
+    不改写的话主题里的背景图 / 字体相对路径会指错位置。
+    """
+    from pathlib import Path
+    base = Path(base_dir)
+    out = []
+    pos = 0
+    for m in _URL_RE.finditer(css_text or ""):
+        out.append(css_text[pos:m.start()])
+        u = m.group(2).strip()
+        low = u.lower()
+        if not low.startswith(("data:", "http://", "https://", "file:", "about:", "#")):
+            try:
+                p = Path(u)
+                if not p.is_absolute():
+                    p = base / p
+                u = p.resolve().as_uri()
+            except Exception:
+                pass
+        out.append(f'url("{u}")')
+        pos = m.end()
+    out.append(css_text[pos:])
+    return "".join(out)

@@ -1,34 +1,94 @@
 ﻿# -*- coding: utf-8 -*-
 """主窗口：三栏布局、菜单栏、文件树、查找替换、主题与偏好。"""
+import json
 import os
 import re
 import subprocess
 import sys
-import uuid
+import time
 from pathlib import Path
 
-from PyQt6.QtCore import QDir, QSettings, QSize, Qt, QTimer, QUrl
-from PyQt6.QtGui import (QAction, QActionGroup, QColor, QFileSystemModel, QFont, QIcon,
-                         QImage, QKeySequence, QTextCharFormat, QTextCursor,
-                         QTextDocument)
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
-                             QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                             QListWidget, QListWidgetItem, QMainWindow, QMenu,
-                             QMenuBar, QMessageBox, QPlainTextEdit, QPushButton,
-                             QSplitter, QStackedWidget, QTextEdit, QToolButton,
-                             QTreeView, QVBoxLayout, QWidget)
-from PyQt6.QtWebEngineCore import QWebEngineSettings
+from PyQt6.QtCore import (
+    QBuffer,
+    QByteArray,
+    QDir,
+    QFileSystemWatcher,
+    QMarginsF,
+    QSettings,
+    Qt,
+    QTimer,
+    QUrl,
+)
+from PyQt6.QtGui import (
+    QAction,
+    QActionGroup,
+    QColor,
+    QDesktopServices,
+    QFileSystemModel,
+    QFont,
+    QIcon,
+    QImage,
+    QKeySequence,
+    QPageLayout,
+    QPageSize,
+    QTextCharFormat,
+    QTextCursor,
+    QTextDocument,
+)
+from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QStackedWidget,
+    QTextEdit,
+    QToolButton,
+    QTreeView,
+    QVBoxLayout,
+    QWidget,
+)
 
-from .config import (APP_NAME, HIGHLIGHT_DIR, KEY_IMAGE_DIR, KEY_IMAGE_MODE,
-                     KEY_IMAGE_NAMING, KEY_THEME, SETTINGS_APP,
-                     SETTINGS_ORG, THEME_DIR, WORK_DIR, RES_DIR, __version__)
-from .images import MODE_DOC_ASSETS, copy_file, save_bytes
-from .render import (HAS_PYGMENTS, page_html, render_markdown, resolve_assets,
-                     theme_css)
+from .config import (
+    APP_NAME,
+    BUILTIN_THEME_DIR,
+    HIGHLIGHT_DIR,
+    KEY_IMAGE_DIR,
+    KEY_IMAGE_MODE,
+    KEY_IMAGE_NAMING,
+    KEY_THEME,
+    RES_DIR,
+    SETTINGS_APP,
+    SETTINGS_ORG,
+    THEME_DIR,
+    WORK_DIR,
+    __version__,
+)
+from .files import add_recent, read_text_file, write_text_file
+from .images import MODE_CUSTOM, MODE_DOC_ASSETS, copy_file, save_bytes
+from .render import HAS_PYGMENTS, page_html, render_markdown, resolve_assets
 from .sample import SAMPLE_DOC
 from .settings_dialog import SettingsDialog
-from .themes import THEME_ORDER, THEMES, blended, build_qss, is_dark_color
+from .themes import THEME_ORDER, THEMES, absolutize_css_urls, blended, build_qss, is_dark_color
+
+# 窗口几何 / 分栏 / 面板显隐（QSettings 键）
+KEY_UI_GEOMETRY = "ui/geometry"
+KEY_UI_SPLITTER = "ui/splitter"
+KEY_UI_SIDEBAR = "ui/sidebar"
+KEY_UI_PREVIEW = "ui/preview"
+KEY_RECENT_FILES = "files/recent"
+MAX_RECENT = 10
 
 SHORTCUT_HELP = [
     ("文件", [
@@ -46,7 +106,7 @@ SHORTCUT_HELP = [
         ("加粗", "Ctrl+B"), ("斜体", "Ctrl+I"),
         ("删除线", "Ctrl+Shift+X"), ("行内代码", "Ctrl+E"),
         ("代码块", "Ctrl+Shift+C"), ("插入链接", "Ctrl+K"),
-        ("插入表格", "Ctrl+Shift+T"),
+        ("插入图片", "Ctrl+Shift+I"), ("插入表格", "Ctrl+Shift+T"),
     ]),
     ("段落", [
         ("标题 1 / 2 / 3", "Ctrl+1 / 2 / 3"), ("正文", "Ctrl+0"),
@@ -66,6 +126,143 @@ SHORTCUT_HELP = [
 
 def _make_settings() -> QSettings:
     return QSettings(SETTINGS_ORG, SETTINGS_APP)
+
+
+class _Editor(QPlainTextEdit):
+    """粘贴 / 拖入交给主窗口处理（图片落盘），另外处理列表回车续号与多行缩进。
+
+    canInsertFromMimeData / insertFromMimeData 是 C++ 侧的虚函数，
+    必须在类上重写才会被 Qt 调到；给实例挂属性是无效的。
+    """
+
+    def __init__(self, window, parent=None):
+        super().__init__(parent)
+        self._window = window
+
+    def canInsertFromMimeData(self, source):        # noqa: N802 (Qt 命名)
+        return self._window._can_insert_mime(source)
+
+    def insertFromMimeData(self, source):           # noqa: N802
+        self._window._insert_mime(source)
+
+    def keyPressEvent(self, event):                # noqa: N802
+        key = event.key()
+        mods = event.modifiers()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (mods & Qt.KeyboardModifier.ShiftModifier):
+            if self._continue_list_or_quote():
+                return
+        if key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+            cur = self.textCursor()
+            if key == Qt.Key.Key_Backtab or (mods & Qt.KeyboardModifier.ShiftModifier):
+                if self._indent_selected_lines(-4):
+                    return
+            elif cur.hasSelection() and "\n" in cur.selectedText():
+                if self._indent_selected_lines(4):
+                    return
+        super().keyPressEvent(event)
+
+    def _indent_selected_lines(self, spaces):
+        cur = self.textCursor()
+        start, end = cur.selectionStart(), cur.selectionEnd()
+        doc = self.document()
+        first_n = doc.findBlock(start).blockNumber()
+        last_n = doc.findBlock(max(start, end - 1)).blockNumber() if end > start else first_n
+        cur.beginEditBlock()
+        for n in range(first_n, last_n + 1):
+            b = doc.findBlockByNumber(n)
+            if not b.isValid():
+                continue
+            line = b.text()
+            new_line = " " * spaces + line if spaces > 0 else re.sub(
+                r"^ {1,%d}" % abs(spaces), "", line, count=1)
+            c = QTextCursor(doc)
+            c.setPosition(b.position(), QTextCursor.MoveMode.MoveAnchor)
+            c.setPosition(b.position() + len(line), QTextCursor.MoveMode.KeepAnchor)
+            c.insertText(new_line)
+        cur.endEditBlock()
+        return True
+
+    def _continue_list_or_quote(self):
+        cur = self.textCursor()
+        if cur.hasSelection():
+            return False
+        block = cur.block()
+        text = block.text()
+        m = re.match(r"^([ \t]*)(?:(>\s*)|([-*+]|\d+[.)])([ \t]+))(.*)$", text)
+        if not m:
+            return False
+        prefix_len = len(m.group(1)) + (
+            len(m.group(2)) if m.group(2) is not None
+            else len(m.group(3)) + len(m.group(4))
+        )
+        col = cur.positionInBlock()
+        if col < prefix_len:
+            return False
+        if m.group(5).strip() == "" and col == len(text):
+            # 空列表项 / 空引用回车：去掉前缀退出列表
+            edit = QTextCursor(block)
+            edit.setPosition(block.position())
+            edit.setPosition(block.position() + prefix_len,
+                             QTextCursor.MoveMode.KeepAnchor)
+            edit.insertText("")
+            return True
+
+        indent = m.group(1)
+        if m.group(2) is not None:
+            marker = m.group(2)
+            if not marker.endswith(" "):
+                marker += " "
+        else:
+            raw_marker, ws = m.group(3), m.group(4)
+            num = re.match(r"(\d+)([.)])", raw_marker)
+            marker = (f"{int(num.group(1)) + 1}{num.group(2)}" if num else raw_marker) + ws
+        tail = text[col:]
+        cur.setPosition(block.position() + len(text),
+                        QTextCursor.MoveMode.KeepAnchor)
+        cur.insertText("\n" + indent + marker + tail)
+        if tail:
+            cur.movePosition(QTextCursor.MoveOperation.Left,
+                             QTextCursor.MoveMode.MoveAnchor, len(tail))
+        self.setTextCursor(cur)
+        return True
+
+
+class _PreviewPage(QWebEnginePage):
+    """拦截预览页导航：页内锚点平滑滚动、外链交给浏览器、md 链接交给编辑器。"""
+
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self._owner = owner
+
+    def createWindow(self, _window_type):           # noqa: N802
+        return None                                 # 禁止 window.open / target=_blank 弹窗
+
+    def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+        if not is_main_frame:
+            return True
+        link_clicked = nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked
+        if link_clicked and url.hasFragment():
+            # 有 fragment 先尝试页内锚点滚动，避免预览页整页跳走
+            js = ("(function(){var el=document.getElementById(%s);"
+                  "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});"
+                  "return true;}return false;})()" % json.dumps(url.fragment()))
+            self._owner.preview.page().runJavaScript(js)
+            return False
+        if not link_clicked:
+            # setHtml / 内部重载只可能来自本地或空白页，其余一律拦截
+            return url.scheme() in ("", "about", "data", "file")
+        if url.scheme() in ("http", "https"):
+            QDesktopServices.openUrl(url)
+            return False
+        if url.isLocalFile() or url.scheme() == "file":
+            local = url.toLocalFile()
+            p = Path(local)
+            if p.suffix.lower() in (".md", ".markdown", ".mdown", ".txt"):
+                if p.is_file():
+                    self._owner.load_path(str(p))
+            else:
+                QDesktopServices.openUrl(url)
+        return False
 
 
 class NibmarkWindow(QMainWindow):
@@ -95,8 +292,17 @@ class NibmarkWindow(QMainWindow):
         self.custom_themes = {}
         self.highlight_css = {}
         self.folder_root = None
+
+        # 预览更新状态：内容 / 主题 / 基址组成签名，签名不变就走增量更新
+        self._page_ready = False
+        self._page_sig = None
+        self._last_text = None
+        self._last_sig = None
+        self._force_reload = False
         self._pending_html = ""
         self._pending_scroll = None
+        self._committed = False
+        self._pending_pdf = None
 
         THEME_DIR.mkdir(parents=True, exist_ok=True)
         HIGHLIGHT_DIR.mkdir(parents=True, exist_ok=True)
@@ -107,20 +313,45 @@ class NibmarkWindow(QMainWindow):
         self.render_timer.setInterval(280)
         self.render_timer.timeout.connect(self.render_preview)
 
+        # setHtml 前先读滚动位置；极少数情况下 JS 回调不来，用它兜底
+        self._commit_timer = QTimer(self)
+        self._commit_timer.setSingleShot(True)
+        self._commit_timer.timeout.connect(self._commit_html)
+
+        # Mermaid / 字体是异步排版，轮询 window.__nib.renderDone 就绪后再打印 PDF
+        self._pdf_timer = QTimer(self)
+        self._pdf_timer.setSingleShot(True)
+        self._pdf_timer.setInterval(150)
+        self._pdf_timer.timeout.connect(self._poll_pdf_ready)
+        self._pdf_deadline = 0.0
+
+        # 最近打开文件 + 外部修改监听
+        self.recent_files = self._load_recent_files()
+        self._disk_mtime = None
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setSingleShot(True)
+        self._watch_timer.setInterval(300)
+        self._watch_timer.timeout.connect(self._check_external_change)
+        self._fs_watcher = QFileSystemWatcher(self)
+        self._fs_watcher.directoryChanged.connect(self._on_dir_changed_signal)
+
         self._build_ui()
         self._build_menubar()
         self._register_shortcuts()
+        self._restore_view_state()
         self._refresh_view_actions()
         self.preview.loadFinished.connect(self._on_preview_loaded)
+        self.preview.page().pdfPrintingFinished.connect(self._on_pdf_written)
 
         self.editor.setPlainText(SAMPLE_DOC)
         self._dirty = False
+        self._update_title()
         self.apply_theme()
         self.render_now()
 
     # ------------------------------------------------------------ 构建
     def _build_ui(self):
-        self.editor = QPlainTextEdit()
+        self.editor = _Editor(self)
         self.editor.setObjectName("editor")
         self.editor.setFrameShape(QFrame.Shape.NoFrame)
         mono = QFont("Consolas")
@@ -130,8 +361,6 @@ class NibmarkWindow(QMainWindow):
         self.editor.setTabStopDistance(32)
         self.editor.setPlaceholderText("在这里写 Markdown …")
         self.editor.textChanged.connect(self.on_text_changed)
-        self.editor.canInsertFromMimeData = self._can_insert_mime
-        self.editor.insertFromMimeData = self._insert_mime
 
         # 查找替换栏
         self.find_bar = QFrame()
@@ -257,6 +486,7 @@ class NibmarkWindow(QMainWindow):
         left.setMaximumWidth(340)
 
         self.preview = QWebEngineView()
+        self.preview.setPage(_PreviewPage(self, self.preview))
         page = self.preview.page()
         try:
             s = page.settings()
@@ -282,6 +512,7 @@ class NibmarkWindow(QMainWindow):
         top.setStretchFactor(0, 0)
         top.setStretchFactor(1, 1)
         top.setStretchFactor(2, 1)
+        self.splitter = top
 
         holder = QWidget()
         hv = QVBoxLayout(holder)
@@ -315,6 +546,8 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "新建", self.new_file, "Ctrl+N")
         self._act(m, "打开…", self.open_file, "Ctrl+O")
         self._act(m, "打开文件夹…", self.open_folder, "Ctrl+Shift+E")
+        self.recent_menu = m.addMenu("最近打开")
+        self._rebuild_recent_menu()
         m.addSeparator()
         self._act(m, "保存", self.save_file, "Ctrl+S")
         self._act(m, "另存为…", self.save_as_file, "Ctrl+Shift+S")
@@ -340,8 +573,11 @@ class NibmarkWindow(QMainWindow):
         m.addSeparator()
         self._act(m, "查找", self.open_find, "Ctrl+F")
         self._act(m, "替换", self.open_find_replace, "Ctrl+H")
-        self._act(m, "查找下一个", self.find_next, "F3")
-        self._act(m, "查找上一个", self.find_prev, "Shift+F3")
+        # 查找栏提示里写的是 Ctrl+G，两个键都接上
+        act = self._act(m, "查找下一个", self.find_next, "F3")
+        act.setShortcuts([QKeySequence("F3"), QKeySequence("Ctrl+G")])
+        act = self._act(m, "查找上一个", self.find_prev, "Shift+F3")
+        act.setShortcuts([QKeySequence("Shift+F3"), QKeySequence("Ctrl+Shift+G")])
 
         # ---- 格式 ----
         m = mb.addMenu("格式(&O)")
@@ -353,7 +589,7 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "代码块", self.fmt_code_block, "Ctrl+Shift+C")
         m.addSeparator()
         self._act(m, "插入链接", self.fmt_link, "Ctrl+K")
-        self._act(m, "插入图片", self.fmt_image)
+        self._act(m, "插入图片", self.fmt_image, "Ctrl+Shift+I")
         self._act(m, "插入表格", self.fmt_table, "Ctrl+Shift+T")
 
         # ---- 段落 ----
@@ -515,38 +751,69 @@ class NibmarkWindow(QMainWindow):
         return "文档同级 assets/"
 
     # ------------------------------------------------------------ 主题
+    def _theme_source_dirs(self):
+        """内置主题目录 + 用户主题目录（去重，用户目录后读可覆盖同名自定义主题）。"""
+        dirs = []
+        for d in (BUILTIN_THEME_DIR, THEME_DIR):
+            try:
+                if d.exists() and all(d.resolve() != x.resolve() for x in dirs):
+                    dirs.append(d)
+            except OSError:
+                continue
+        return dirs
+
     def reload_theme_files(self):
-        """扫描 themes/*.css 与 themes/highlight/*.css（不重启即可生效）。"""
+        """扫描内置与用户 themes/*.css、themes/highlight/*.css（不重启即可生效）。"""
         self.custom_themes = {}
         self.highlight_css = {}
+        dirs = self._theme_source_dirs()
 
-        if THEME_DIR.exists():
-            for f in sorted(THEME_DIR.glob("*.css")):
+        for d in dirs:
+            for f in sorted(d.glob("*.css")):
                 try:
                     css_text = f.read_text(encoding="utf-8", errors="replace")
-                except Exception:
+                except OSError:
                     continue
-                self.custom_themes[f.stem] = self._make_custom_theme(f.stem, css_text)
+                css_text = absolutize_css_urls(css_text, f.parent)
+                # 不抢占内置主题 key；撞名时加 custom: 前缀单独作为一项
+                key = f.stem if f.stem not in THEMES else "custom:" + f.stem
+                self.custom_themes[key] = self._make_custom_theme(f.stem, css_text)
 
-        if HIGHLIGHT_DIR.exists():
-            for f in sorted(HIGHLIGHT_DIR.glob("*.css")):
-                try:
-                    self.highlight_css[f.stem] = f.read_text(encoding="utf-8", errors="replace")
-                except Exception:
-                    continue
+        for d in dirs:
+            hl_dir = d / "highlight"
+            if hl_dir.exists():
+                for f in sorted(hl_dir.glob("*.css")):
+                    try:
+                        text = f.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    self.highlight_css[f.stem] = absolutize_css_urls(text, hl_dir)
 
     @staticmethod
     def _make_custom_theme(name: str, css_text: str) -> dict:
-        bg_m = re.search(r"body\s*\{[^}]*?background(?:-color)?\s*:\s*([#\w]+)", css_text, re.S | re.I)
-        fg_m = re.search(r"body\s*\{[^}]*?(?<!-)color\s*:\s*([#\w]+)", css_text, re.S | re.I)
-        bg = bg_m.group(1) if bg_m else "#ffffff"
-        fg = fg_m.group(1) if fg_m else "#222222"
+        # 支持 #hex 与 rgb(...)；body 取不到时回落 :root 里的 --bg / --bg-color 变量
+        color = r"(#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+[^)]*\))"
+
+        def match_color(pattern):
+            m = re.search(pattern, css_text, re.S | re.I)
+            return m.group(1).strip() if m else ""
+
+        bg = (match_color(r"body\s*\{[^}]*?background(?:-color)?\s*:\s*" + color)
+              or match_color(r"--bg(?:-color)?\s*:\s*" + color)
+              or "#ffffff")
+        fg = (match_color(r"body\s*\{[^}]*?(?<!-)color\s*:\s*" + color)
+              or match_color(r"--fg\s*:\s*" + color)
+              or match_color(r"--text-color\s*:\s*" + color)
+              or "#222222")
+        accent = (match_color(r"--accent\s*:\s*" + color)
+                  or match_color(r"(?<!-)a\s*\{[^}]*?color\s*:\s*" + color)
+                  or "#3b82f6")
         dark = is_dark_color(bg)
         return {
             "label": name, "dark": dark, "pyg": "monokai" if dark else "default",
             "bg": bg, "panel": blended(bg, fg, 0.04), "toolbar": blended(bg, fg, 0.07),
             "fg": fg, "sub": blended(bg, fg, 0.55), "line": blended(bg, fg, 0.16),
-            "accent": "#3b82f6", "hover": blended(bg, fg, 0.10),
+            "accent": accent, "hover": blended(bg, fg, 0.10),
             "code_bg": blended(bg, fg, 0.08), "code_fg": fg,
             "quote_border": blended(bg, fg, 0.35), "quote_fg": blended(bg, fg, 0.75),
             "th_bg": blended(bg, fg, 0.06), "mermaid_bg": bg,
@@ -605,7 +872,8 @@ class NibmarkWindow(QMainWindow):
         if key not in self.all_themes():
             return
         self.theme_name = key
-        self.settings.setValue("theme", key)
+        self.settings.setValue(KEY_THEME, key)
+        self.settings.sync()
         if not from_combo and self.theme_combo.currentData() != key:
             idx = self.theme_combo.findData(key)
             if idx >= 0:
@@ -633,7 +901,7 @@ class NibmarkWindow(QMainWindow):
 
     # ------------------------------------------------------------ 渲染
     def on_text_changed(self):
-        self._dirty = True
+        self._set_dirty(True)
         self.render_timer.start()
         if self.find_bar.isVisible() and self.find_edit.text():
             self.highlight_matches()
@@ -641,30 +909,81 @@ class NibmarkWindow(QMainWindow):
     def current_text(self):
         return self.editor.toPlainText()
 
-    def render_now(self):
+    def render_now(self, force=False):
         self.render_timer.stop()
+        if force:
+            self._force_reload = True
         self.render_preview()
 
     def highlight_css_for(self, name):
-        if name in self.highlight_css:
-            return self.highlight_css[name]
+        stem = name.split(":", 1)[1] if name.startswith("custom:") else name
+        if stem in self.highlight_css:
+            return self.highlight_css[stem]
         return self.highlight_css.get("default", "")
+
+    def _page_signature(self):
+        """主题 / 自定义主题内容 / 基址 / 自定义代码配色 —— 任一项变化都必须整页重载。"""
+        return (self.theme_name, self._base_url().toString(),
+                self.current_theme().get("css_content", ""),
+                self.highlight_css_for(self.theme_name))
 
     def render_preview(self):
         text = self.current_text()
+        sig = self._page_signature()
+        if (self._page_ready and not self._force_reload
+                and text == self._last_text and sig == self._last_sig):
+            return
+        self._force_reload = False
+
         body, toc = render_markdown(text)
-        self._pending_html = page_html(
-            body, self.current_theme(), self.assets, self.highlight_css_for(self.theme_name))
+        self._last_text, self._last_sig = text, sig
         self._refresh_outline(toc)
         self._refresh_status(text)
-        self.preview.page().runJavaScript(
-            "window.scrollY || 0", self._apply_html_with_scroll)
 
-    def _apply_html_with_scroll(self, y):
+        if self._page_ready and sig == self._page_sig:
+            # 增量：只换 <article> 的内容，KaTeX / Mermaid 脚本不再重新加载
+            js = "window.__nib ? window.__nib.update(%s) : false" % json.dumps(body)
+            self.preview.page().runJavaScript(js, self._on_incremental)
+            return
+
+        self._page_sig = sig
+        self._page_ready = False
+        self._pending_html = page_html(
+            body, self.current_theme(), self.assets,
+            self.highlight_css_for(self.theme_name))
+        self._reload_page()
+
+    def _on_incremental(self, ok):
+        if ok:
+            self._after_render()
+            return
+        # 页面没就绪或脚本报错：退回整页重载
+        self._page_ready = False
+        self._force_reload = True
+        self.render_preview()
+
+    def _reload_page(self):
+        if not self._pending_html:
+            return
+        self._committed = False
+        self._pending_scroll = 0
+        self._commit_timer.start(150)
+        self.preview.page().runJavaScript(
+            "window.__nib ? window.__nib.scrollY() : (window.scrollY || 0)",
+            self._on_scroll_read)
+
+    def _on_scroll_read(self, y):
         try:
             self._pending_scroll = int(y or 0)
         except (TypeError, ValueError):
             self._pending_scroll = 0
+        self._commit_html()
+
+    def _commit_html(self):
+        if self._committed or not self._pending_html:
+            return
+        self._committed = True
+        self._commit_timer.stop()
         self.preview.setHtml(self._pending_html, self._base_url())
 
     def _base_url(self):
@@ -672,10 +991,21 @@ class NibmarkWindow(QMainWindow):
         return QUrl.fromLocalFile(str(folder) + os.sep)
 
     def _on_preview_loaded(self, ok):
-        if ok and self._pending_scroll:
+        if not ok:
+            # 加载被取消或失败时若有排队中的 PDF，也启动兜底计时避免永远挂起
+            self._after_render()
+            return
+        self._page_ready = True
+        if self._pending_scroll:
             self.preview.page().runJavaScript(
                 "window.scrollTo(0,%d);" % int(self._pending_scroll))
         self._pending_scroll = None
+        self._after_render()
+
+    def _after_render(self):
+        """预览已经是最新内容，排队中的 PDF 导出可以落地了。"""
+        if self._pending_pdf and not self._pdf_timer.isActive():
+            self._pdf_timer.start()
 
     def _refresh_outline(self, toc):
         self.outline.clear()
@@ -695,20 +1025,31 @@ class NibmarkWindow(QMainWindow):
             self.outline.addItem(item)
 
     def _refresh_status(self, text):
-        chars = len(re.sub(r"\s", "", text))
-        words = len(re.findall(r"[A-Za-z0-9]+", text)) + len(re.findall(r"[\u4e00-\u9fff]", text))
+        chars = len(text) - sum(text.count(c) for c in " \t\r\n\u3000\f\v")
+        words = len(re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", text))
         name = Path(self.current_file).name if self.current_file else "未命名.md"
         flag = "离线资源" if self.assets["offline"] else "CDN 资源"
         pyg = "Pygments" if HAS_PYGMENTS else "无高亮"
         self.status_label.setText(
             f"{name}    {chars} 字 · {words} 词    {pyg} · {flag} · 主题 {self.theme_name}")
 
+    def _set_dirty(self, flag):
+        if flag == self._dirty:
+            return
+        self._dirty = flag
+        self._update_title()
+
+    def _update_title(self):
+        name = Path(self.current_file).name if self.current_file else "未命名.md"
+        self.setWindowTitle(("● " if self._dirty else "") + f"{name} - {APP_NAME}")
+
     def on_outline_click(self, item):
         anchor = item.data(Qt.ItemDataRole.UserRole)
         if anchor:
             self.preview.page().runJavaScript(
                 "var el=document.getElementById(%s);"
-                "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}" % repr(anchor))
+                "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}"
+                % json.dumps(str(anchor)))
 
     # ------------------------------------------------------------ 格式化
     def _cursor(self):
@@ -729,33 +1070,32 @@ class NibmarkWindow(QMainWindow):
                              QTextCursor.MoveMode.KeepAnchor)
         self.editor.setTextCursor(cur)
 
-    def _line_prefix(self, prefix):
+    def _line_prefix(self, prefix, numbered=False):
         cur = self._cursor()
         start, end = cur.selectionStart(), cur.selectionEnd()
         doc = self.editor.document()
 
-        first = doc.findBlock(start)
-        last = doc.findBlock(max(start, end - 1)) if end > start else first
-
-        blocks, b = [], first
-        while True:
-            blocks.append(b)
-            if b == last:
-                break
-            b = b.next()
-            if not b.isValid():
-                break
+        first_n = doc.findBlock(start).blockNumber()
+        last_n = doc.findBlock(max(start, end - 1)).blockNumber() if end > start else first_n
 
         def strip(line):
             return re.sub(r"^(\s*)(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)?", r"\1", line, count=1)
 
-        already = all(blk.text().startswith(prefix) for blk in blocks)
+        already = (not numbered) and all(
+            (doc.findBlockByNumber(n).text().startswith(prefix) for n in range(first_n, last_n + 1))
+        )
         cur.beginEditBlock()
-        for blk in blocks:
-            c = QTextCursor(blk)
-            c.select(QTextCursor.SelectionType.BlockUnderCursor)
-            line = blk.text()
-            c.insertText(strip(line) if already else prefix + strip(line))
+        for i, n in enumerate(range(first_n, last_n + 1), 1):
+            blk = doc.findBlockByNumber(n)
+            if not blk.isValid():
+                continue
+            raw = blk.text()
+            line = strip(raw)
+            new_text = line if already else (f"{i}. " if numbered else prefix) + line
+            c = QTextCursor(doc)
+            c.setPosition(blk.position(), QTextCursor.MoveMode.MoveAnchor)
+            c.setPosition(blk.position() + len(raw), QTextCursor.MoveMode.KeepAnchor)
+            c.insertText(new_text)
         cur.endEditBlock()
         self.editor.setTextCursor(cur)
 
@@ -785,7 +1125,7 @@ class NibmarkWindow(QMainWindow):
 
     def fmt_image(self):
         """选一张本地图片，按偏好复制到目标目录再插入链接。"""
-        if not self.current_file:
+        if not self._can_save_image_here():
             self._need_doc_warning()
             return
         path, _ = QFileDialog.getOpenFileName(
@@ -796,13 +1136,13 @@ class NibmarkWindow(QMainWindow):
         src = Path(path)
         # 已经在目标位置就直接引用，不重复复制
         try:
-            _, link = copy_file(src, self.current_file, self.image_mode,
-                                self.image_dir, self.image_naming)
+            saved_path, link = copy_file(src, self.current_file or src, self.image_mode,
+                                         self.image_dir, self.image_naming)
         except Exception as e:
             QMessageBox.warning(self, "插入失败", str(e))
             return
-        self._insert_image(link)
-        self.statusBar().showMessage(f"已插入 {link}", 3000)
+        self._insert_image(self._adjust_link_for_unsaved(saved_path, link))
+        self.statusBar().showMessage("图片已插入", 3000)
 
     def fmt_table(self):
         self._cursor().insertText(
@@ -810,7 +1150,7 @@ class NibmarkWindow(QMainWindow):
 
     def fmt_quote(self): self._line_prefix("> ")
     def fmt_list(self):  self._line_prefix("- ")
-    def fmt_ordered_list(self): self._line_prefix("1. ")
+    def fmt_ordered_list(self): self._line_prefix("1. ", numbered=True)
     def fmt_h1(self):    self._line_prefix("# ")
     def fmt_h2(self):    self._line_prefix("## ")
     def fmt_h3(self):    self._line_prefix("### ")
@@ -818,9 +1158,11 @@ class NibmarkWindow(QMainWindow):
     def fmt_paragraph(self):
         cur = self._cursor()
         blk = cur.block()
-        c = QTextCursor(blk)
-        c.select(QTextCursor.SelectionType.BlockUnderCursor)
-        c.insertText(re.sub(r"^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)", "", blk.text(), count=1))
+        raw = blk.text()
+        c = QTextCursor(self.editor.document())
+        c.setPosition(blk.position(), QTextCursor.MoveMode.MoveAnchor)
+        c.setPosition(blk.position() + len(raw), QTextCursor.MoveMode.KeepAnchor)
+        c.insertText(re.sub(r"^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)", "", raw, count=1))
         self.editor.setTextCursor(c)
 
     # ------------------------------------------------------------ 查找替换
@@ -885,7 +1227,10 @@ class NibmarkWindow(QMainWindow):
         if not needle:
             return
         cur = self._cursor()
-        if cur.hasSelection() and cur.selectedText() == needle:
+        sel = cur.selectedText()
+        matches = (sel == needle if self.case_box.isChecked()
+                   else sel.lower() == needle.lower())
+        if cur.hasSelection() and matches:
             cur.insertText(self.replace_edit.text())
             self.editor.setTextCursor(cur)
         self._find(False)
@@ -925,16 +1270,18 @@ class NibmarkWindow(QMainWindow):
             fmt.setBackground(QColor("#ffe58f"))
             fmt.setForeground(QColor("#000000"))
 
+        max_highlight = 2000      # 大文件搜常见字符时不建几万个 ExtraSelection 卡死界面
         sels, cur, total = [], QTextCursor(doc), 0
         while True:
             cur = doc.find(needle, cur, self._flags(False))
             if cur.isNull():
                 break
             total += 1
-            sel = QTextEdit.ExtraSelection()
-            sel.format = fmt
-            sel.cursor = QTextCursor(cur)
-            sels.append(sel)
+            if len(sels) < max_highlight:
+                sel = QTextEdit.ExtraSelection()
+                sel.format = fmt
+                sel.cursor = QTextCursor(cur)
+                sels.append(sel)
         self.editor.setExtraSelections(sels)
 
         cpos = self.editor.textCursor().position()
@@ -943,67 +1290,96 @@ class NibmarkWindow(QMainWindow):
             if sel.cursor.selectionStart() <= cpos <= sel.cursor.selectionEnd():
                 current = i
                 break
-        self.find_count.setText(f"{current or total}/{total}")
+        self.find_count.setText(f"{current}/{total}")
 
     # ------------------------------------------------------------ 粘贴
+    _IMG_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg")
+
     def _can_insert_mime(self, mime):
         return mime.hasImage() or mime.hasText() or mime.hasUrls()
+
+    def _can_save_image_here(self):
+        """文档未保存时，只有配好了非空的自定义目录才允许直接落盘。"""
+        if self.current_file:
+            return True
+        return self.image_mode == MODE_CUSTOM and bool(self.image_dir.strip())
 
     def _need_doc_warning(self):
         QMessageBox.information(
             self, "先保存文档",
-            "图片要放到文档旁边（或你指定的目录），所以得先给文档取个名字。\n"
-            "保存后再粘贴即可。")
+            "当前图片存放方式需要文档路径来计算位置。请先保存文档，\n"
+            "或在「文件 → 设置…」里改成固定的自定义图片目录。")
         return
 
     def _insert_image(self, link):
-        self.editor.textCursor().insertText(f"![图片]({link})")
+        if any(ch.isspace() for ch in link):
+            self.editor.textCursor().insertText(f"![图片](<{link}>)")
+        else:
+            self.editor.textCursor().insertText(f"![图片]({link})")
+
+    def _insert_link(self, text, link):
+        if any(ch.isspace() for ch in link):
+            link = f"<{link}>"
+        self.editor.textCursor().insertText(f"[{text}]({link})")
+
+    def _adjust_link_for_unsaved(self, path, link):
+        """未保存文档时相对路径没有参照目录，退用绝对 posix 路径保证能显示。"""
+        return link if self.current_file else Path(path).as_posix()
 
     def _insert_mime(self, mime):
         if mime.hasImage():
-            if not self.current_file:
+            if not self._can_save_image_here():
                 self._need_doc_warning()
                 return
             img = mime.imageData()
             if not isinstance(img, QImage):
                 return
-            from PyQt6.QtCore import QBuffer, QByteArray
             buf = QByteArray()
             dev = QBuffer(buf)
             dev.open(QBuffer.OpenModeFlag.WriteOnly)
             img.save(dev, "PNG")
             dev.close()
+            doc_for_dir = self.current_file or str(Path(self.image_dir) / "_unsaved_.md")
             try:
-                _, link = save_bytes(bytes(buf), ".png", self.current_file,
-                                     self.image_mode, self.image_dir, self.image_naming)
+                path, link = save_bytes(bytes(buf), ".png", doc_for_dir,
+                                        self.image_mode, self.image_dir,
+                                        self.image_naming)
             except Exception as e:
                 QMessageBox.warning(self, "保存失败", f"图片写入失败：{e}")
                 return
-            self._insert_image(link)
-            self.statusBar().showMessage(f"图片已保存 → {link}", 3000)
+            self._insert_image(self._adjust_link_for_unsaved(path, link))
+            self.statusBar().showMessage("图片已保存", 3000)
             return
 
         if mime.hasUrls():
-            if not self.current_file:
-                self._need_doc_warning()
-                return
+            handled = False
             for u in mime.urls():
                 local = u.toLocalFile()
                 if not local:
-                    self._insert_image(u.toString())
+                    # 网络地址：带图片后缀才按图片插入，普通网页链接插成超链接
+                    if Path(u.path()).suffix.lower() in self._IMG_EXTS:
+                        self._insert_image(u.toString())
+                    else:
+                        self._insert_link(u.toString(), u.toString())
+                    handled = True
                     continue
                 src = Path(local)
-                if src.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp",
-                                          ".bmp", ".svg"):
+                if src.suffix.lower() in self._IMG_EXTS:
+                    if not self._can_save_image_here():
+                        self._need_doc_warning()
+                        return
                     try:
-                        _, link = copy_file(src, self.current_file, self.image_mode,
-                                            self.image_dir, self.image_naming)
-                        self._insert_image(link)
+                        path, link = copy_file(src, self.current_file or src, self.image_mode,
+                                               self.image_dir, self.image_naming)
+                        self._insert_image(self._adjust_link_for_unsaved(path, link))
                     except Exception as e:
                         self.statusBar().showMessage(f"复制失败：{e}", 4000)
                 else:
-                    self._insert_image(src.as_posix())
-            return
+                    # 非图片文件插入普通文件链接，不再伪装成图片
+                    self._insert_link(src.name, src.as_posix())
+                handled = True
+            if handled:
+                return
 
         if mime.hasText():
             self.editor.textCursor().insertText(mime.text())
@@ -1025,7 +1401,7 @@ class NibmarkWindow(QMainWindow):
         if reply == QMessageBox.StandardButton.Cancel:
             return False
         if reply == QMessageBox.StandardButton.Discard:
-            self._dirty = False
+            self._set_dirty(False)
             return True
         return self.save_file()
 
@@ -1033,35 +1409,205 @@ class NibmarkWindow(QMainWindow):
         if not self._confirm_discard():
             event.ignore()
             return
+        self._save_view_state()
         event.accept()
+
+    def _save_view_state(self):
+        try:
+            self.settings.setValue(KEY_UI_GEOMETRY, self.saveGeometry())
+            self.settings.setValue(KEY_UI_SPLITTER, self.splitter.saveState())
+            self.settings.setValue(KEY_UI_SIDEBAR, self.sidebar.isVisible())
+            self.settings.setValue(KEY_UI_PREVIEW, self.preview.isVisible())
+            self.settings.setValue(KEY_THEME, self.theme_name)
+            self.settings.sync()
+        except Exception:
+            pass
+
+    def _restore_view_state(self):
+        """上次的窗口大小、分栏比例、面板显隐。取不到就用默认值。"""
+        def as_bool(key, default=True):
+            raw = self.settings.value(key, default)
+            if isinstance(raw, bool):
+                return raw
+            return str(raw).strip().lower() not in ("false", "0", "no", "off", "")
+
+        try:
+            geo = self.settings.value(KEY_UI_GEOMETRY)
+            if geo is not None:
+                self.restoreGeometry(geo)
+            state = self.settings.value(KEY_UI_SPLITTER)
+            if state is not None:
+                self.splitter.restoreState(state)
+            self.sidebar.setVisible(as_bool(KEY_UI_SIDEBAR))
+            self.preview.setVisible(as_bool(KEY_UI_PREVIEW))
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ 最近打开与外部修改
+    def _load_recent_files(self):
+        raw = self.settings.value(KEY_RECENT_FILES, [])
+        if isinstance(raw, str):
+            raw = [raw] if raw else []
+        elif not isinstance(raw, (list, tuple)):
+            raw = []
+        return [str(x) for x in raw if x][:MAX_RECENT]
+
+    def _remember_recent(self, path):
+        self.recent_files = add_recent(self.recent_files, path, MAX_RECENT)
+        self.settings.setValue(KEY_RECENT_FILES, self.recent_files)
+        self._rebuild_recent_menu()
+
+    def _rebuild_recent_menu(self):
+        if not hasattr(self, "recent_menu"):
+            return
+        self.recent_menu.clear()
+        if not self.recent_files:
+            empty = self.recent_menu.addAction("（暂无记录）")
+            empty.setEnabled(False)
+            return
+        for p in self.recent_files:
+            label = p if len(p) <= 72 else "…" + p[-71:]
+            act = self.recent_menu.addAction(label)
+            act.setToolTip(p)
+            act.triggered.connect(lambda _=False, path=p: self.open_recent_file(path))
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction("清空列表", self._clear_recent_files)
+
+    def _clear_recent_files(self):
+        self.recent_files = []
+        self.settings.remove(KEY_RECENT_FILES)
+        self.settings.sync()
+        self._rebuild_recent_menu()
+
+    def open_recent_file(self, path):
+        if not Path(path).is_file():
+            QMessageBox.information(self, "文件不存在",
+                                    f"找不到文件（可能已移动或删除）：\n{path}")
+            self.recent_files = [p for p in self.recent_files if p != path]
+            self.settings.setValue(KEY_RECENT_FILES, self.recent_files)
+            self._rebuild_recent_menu()
+            return
+        self.load_path(path)
+
+    def _record_disk_state(self):
+        try:
+            self._disk_mtime = (Path(self.current_file).stat().st_mtime_ns
+                                if self.current_file else None)
+        except OSError:
+            self._disk_mtime = None
+
+    def _watch_current_file(self):
+        # 监听父目录而不是文件本身：不占文件句柄，原子替换文件后目录监听依然有效
+        dirs = self._fs_watcher.directories()
+        if dirs:
+            self._fs_watcher.removePaths(dirs)
+        self._watch_timer.stop()
+        if self.current_file:
+            parent = str(Path(self.current_file).resolve().parent)
+            if Path(parent).is_dir():
+                self._fs_watcher.addPath(parent)
+
+    def _on_dir_changed_signal(self, _dir):
+        # 目录里任何文件变动都会触发，防抖后由 mtime 比对过滤无关变化
+        if not self._watch_timer.isActive():
+            self._watch_timer.start()
+
+    def _check_external_change(self):
+        if not self.current_file:
+            return
+        p = Path(self.current_file)
+        parent = str(p.resolve().parent)
+        if Path(parent).is_dir() and parent not in self._fs_watcher.directories():
+            self._fs_watcher.addPath(parent)
+        if not p.is_file():
+            return
+        try:
+            mtime = p.stat().st_mtime_ns
+        except OSError:
+            return
+        if self._disk_mtime is not None and mtime == self._disk_mtime:
+            return
+
+        if not self._dirty:
+            # 本地没改动：像 VS Code 一样直接静默同步外部更新
+            self._reload_from_disk()
+            return
+
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("文件已被外部修改")
+        box.setText(f"{p.name} 已被其他程序修改，而这里有未保存的更改。")
+        box.setInformativeText(
+            "「重新加载磁盘版本」会丢弃未保存修改；「保留当前修改」则继续编辑当前内容。")
+        reload_btn = box.addButton("重新加载磁盘版本", QMessageBox.ButtonRole.DestructiveRole)
+        keep_btn = box.addButton("保留当前修改", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(keep_btn)
+        box.exec()
+        if box.clickedButton() is reload_btn:
+            self._reload_from_disk()
+        # 选保留时故意不更新 _disk_mtime：之后按 Ctrl+S 仍会提示「覆盖外部更改」
+
+    def _reload_from_disk(self):
+        if not self.current_file:
+            return
+        try:
+            content = read_text_file(self.current_file)
+        except Exception as e:
+            QMessageBox.critical(self, "重新加载失败", str(e))
+            return
+        self.editor.setPlainText(content)
+        self._set_dirty(False)
+        self._update_title()
+        self._record_disk_state()
+        self._watch_current_file()
+        self.render_now()
+        self.statusBar().showMessage("已同步磁盘上的外部修改", 3000)
+
+    def _confirm_overwrite_external(self, path):
+        """保存前最后防线：磁盘文件相对上次读/写又被外部改过，先问用户。"""
+        try:
+            disk_mtime = Path(path).stat().st_mtime_ns
+        except OSError:
+            return True
+        if self._disk_mtime is None or disk_mtime == self._disk_mtime:
+            return True
+        reply = QMessageBox.question(
+            self, "磁盘文件已被外部修改",
+            f"{Path(path).name} 在磁盘上已被其他程序修改。\n"
+            "覆盖保存会丢失那些外部更改，确定仍要保存吗？",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return reply == QMessageBox.StandardButton.Save
 
     def new_file(self):
         if not self._confirm_discard():
             return
-        self.editor.clear()
         self.current_file = None
-        self._dirty = False
-        self.setWindowTitle(APP_NAME)
-        self.render_now()
+        self._record_disk_state()
+        self._watch_current_file()
+        self.editor.clear()
+        self._set_dirty(False)
+        self._update_title()
+        self.render_now(force=True)
 
     def load_path(self, path):
         if getattr(self, "_dirty", False) and not self._confirm_discard():
             return False
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                content = f.read()
-        except UnicodeDecodeError:
-            with open(path, "r", encoding="gbk", errors="replace") as f:
-                content = f.read()
+            content = read_text_file(path)
         except Exception as e:
-            QMessageBox.critical(self, "打开失败", str(e))
+            QMessageBox.critical(self, "打开失败", f"无法读取文件（编码或权限问题）：\n{e}")
             return False
-        self.current_file = path
+        self.current_file = str(Path(path).resolve())
         self.editor.setPlainText(content)
-        self._dirty = False
-        self.setWindowTitle(f"{Path(path).name} - {APP_NAME}")
-        self.reveal_in_tree(path)
-        self.render_now()
+        self._set_dirty(False)
+        self._update_title()
+        self._record_disk_state()
+        self._watch_current_file()
+        self._remember_recent(self.current_file)
+        self.reveal_in_tree(self.current_file)
+        self.render_now(force=True)
         return True
 
     def open_file(self):
@@ -1125,32 +1671,42 @@ class NibmarkWindow(QMainWindow):
     def save_file(self):
         if not self.current_file:
             return self.save_as_file()
+        if not self._confirm_overwrite_external(self.current_file):
+            return False
         try:
-            with open(self.current_file, "w", encoding="utf-8") as f:
-                f.write(self.current_text())
+            write_text_file(self.current_file, self.current_text())
         except Exception as e:
             QMessageBox.critical(self, "保存失败", str(e))
             return False
-        self._dirty = False
+        self._set_dirty(False)
+        self._record_disk_state()
+        self._watch_current_file()   # os.replace 会替换文件本体，重新挂上监听
         self.statusBar().showMessage(f"已保存 {Path(self.current_file).name}", 2500)
-        self.render_now()
+        self.render_now()          # 内容已是最新时预览自动跳过，不再整页重载
         return True
 
     def save_as_file(self):
-        path, _ = QFileDialog.getSaveFileName(self, "另存为", "note.md", "Markdown (*.md)")
+        start_dir = (str(Path(self.current_file).parent) if self.current_file
+                     else str(self.folder_root or Path.cwd()))
+        default_name = Path(self.current_file).name if self.current_file else "note.md"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "另存为", str(Path(start_dir) / default_name), "Markdown (*.md)")
         if not path:
             return False
         if not path.lower().endswith((".md", ".markdown")):
             path += ".md"
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(self.current_text())
+            write_text_file(path, self.current_text())
         except Exception as e:
             QMessageBox.critical(self, "保存失败", str(e))
             return False
-        self.current_file = path
-        self._dirty = False
-        self.setWindowTitle(f"{Path(path).name} - {APP_NAME}")
+        self.current_file = str(Path(path).resolve())
+        self._set_dirty(False)
+        self._update_title()
+        self._record_disk_state()
+        self._watch_current_file()
+        self._remember_recent(self.current_file)
+        self.reveal_in_tree(self.current_file)
         self.statusBar().showMessage(f"已保存 {Path(path).name}", 2500)
         self.render_now()
         return True
@@ -1159,9 +1715,54 @@ class NibmarkWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "导出 PDF", "output.pdf", "PDF (*.pdf)")
         if not path:
             return
-        self.render_now()
-        self.preview.page().printToPdf(path)
-        self.statusBar().showMessage("正在生成 PDF …", 2500)
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+        # 页面是异步渲染的：先记下目标，等预览与 Mermaid / 字体真正就绪再打印
+        self._pending_pdf = path
+        self._pdf_deadline = time.monotonic() + 15.0
+        self._pdf_timer.stop()
+        self.statusBar().showMessage("正在生成 PDF …", 0)
+        self.render_now(force=True)
+
+    def _poll_pdf_ready(self):
+        if not self._pending_pdf:
+            return
+        if time.monotonic() > self._pdf_deadline:
+            self._print_pdf()
+            return
+        self.preview.page().runJavaScript(
+            "window.__nib ? !!window.__nib.renderDone : true",
+            self._on_pdf_ready_flag,
+        )
+
+    def _on_pdf_ready_flag(self, ready):
+        if not self._pending_pdf:
+            return
+        if ready or time.monotonic() > self._pdf_deadline:
+            self._pdf_timer.stop()
+            self._print_pdf()
+        elif not self._pdf_timer.isActive():
+            self._pdf_timer.start(150)
+
+    def _print_pdf(self):
+        self._pdf_timer.stop()
+        target, self._pending_pdf = self._pending_pdf, None
+        if not target:
+            return
+        layout = QPageLayout(
+            QPageSize(QPageSize.PageSizeId.A4),
+            QPageLayout.Orientation.Portrait,
+            QMarginsF(12, 12, 12, 12),
+            QPageLayout.Unit.Millimeter,
+        )
+        self.preview.page().printToPdf(target, layout)
+
+    def _on_pdf_written(self, path, ok):
+        if ok:
+            self.statusBar().showMessage(f"已导出 PDF：{Path(path).name}", 4000)
+        else:
+            self.statusBar().clearMessage()
+            QMessageBox.warning(self, "导出失败", f"PDF 写入失败：{path}")
 
     def export_html(self):
         body, _ = render_markdown(self.current_text())
@@ -1200,7 +1801,7 @@ class NibmarkWindow(QMainWindow):
             self.theme_name = "default"
             self.rebuild_theme_combo()
         self.apply_theme()
-        self.render_now()
+        self.render_now(force=True)
         added = after - before
         msg = f"新增 {len(added)} 个自定义主题" if added else "主题列表已刷新"
         self.statusBar().showMessage(msg + f"（共 {len(after)} 个自定义）", 3000)

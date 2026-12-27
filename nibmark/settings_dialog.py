@@ -4,13 +4,29 @@ import os
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QDialogButtonBox,
-                             QFileDialog, QGridLayout, QHBoxLayout, QLabel,
-                             QLineEdit, QPushButton, QRadioButton, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QRadioButton,
+    QVBoxLayout,
+)
 
-from .images import (MODE_CUSTOM, MODE_DOC_ASSETS, MODE_DOC_FOLDER,
-                     MODE_LABELS, NAMING_LABELS, NAMING_UUID)
+from .images import (
+    MODE_CUSTOM,
+    MODE_DOC_ASSETS,
+    MODE_DOC_FOLDER,
+    MODE_LABELS,
+    NAMING_LABELS,
+    NAMING_UUID,
+)
 
 
 class SettingsDialog(QDialog):

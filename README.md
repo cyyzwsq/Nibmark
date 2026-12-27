@@ -28,16 +28,18 @@ python main.py
 | 分类 | 内容 |
 | --- | --- |
 | 界面 | VSCode 风格菜单栏（文件 / 编辑 / 格式 / 段落 / 视图 / 帮助）+ 右上角快捷开关 |
-| 布局 | 左（文件树 / 大纲）+ 中（源码）+ 右（预览）三栏，可拖动分割条 |
+| 布局 | 左（文件树 / 大纲）+ 中（源码）+ 右（预览）三栏，可拖动分割条；窗口大小、分栏比例、面板显隐都会记住 |
 | 主题 | 11 套内置（Default、GitHub、Notion、Solarized 明暗、Catppuccin 明暗、Dracula、Gruvbox、Nord、One Dark）+ 自定义 CSS |
 | 主题机制 | 界面、正文、代码、Mermaid、公式**同色系联动**；主题选择会自动记住 |
-| 代码高亮 | Pygments 端侧着色，纯离线；每个代码块右上角带语言标签 |
+| 代码高亮 | Pygments 端侧着色，纯离线；每个代码块右上角带语言标签；未改动的代码块走 LRU 缓存不重算 |
 | 公式 | KaTeX，支持 `$行内$`、`$$块级$$`、`\(...\)`、`\[...\]` |
 | 图表 | Mermaid 流程图 / 时序图 / 甘特图等 |
-| 编辑 | 加粗、斜体、删除线、行内代码、代码块、链接、图片、表格、引用、列表、H1~H3；列表回车自动续号 |
+| 编辑 | 加粗、斜体、删除线、行内代码、代码块、链接、图片、表格、引用、列表、H1~H3；列表回车自动续号、空项回车退出，Tab / Shift+Tab 多行缩进 |
+| 文件与防丢稿 | 最近打开列表（记住 10 个）；外部程序修改文件时干净缓冲区自动同步、有未保存修改时询问；保存前二次检查磁盘 mtime 防止误覆盖外部更改；原子写入防写坏文件 |
 | 查找替换 | Ctrl+F / Ctrl+H，命中高亮 + 计数 + 上一个/下一个 + 全部替换 + 区分大小写 |
 | 图片 | 粘贴截图 / 拖入 / 菜单插入，存放位置三种可选（见第四节），自动写相对路径 |
-| 导出 | PDF（WebEngine 打印）、HTML（单文件，含样式） |
+| 预览 | 增量更新：只换正文，不重载页面；公式 / 图表随内容重算，滚动位置保持 |
+| 导出 | PDF（WebEngine 打印，A4 版面，等渲染完成再打印）、HTML（单文件，含样式） |
 | 离线 | `libs/` 已内置 KaTeX 与 Mermaid，**完全不需要联网** |
 
 ### 菜单栏
@@ -46,7 +48,7 @@ python main.py
 
 | 菜单 | 主要内容 |
 | --- | --- |
-| 文件 | 新建 / 打开 / **打开文件夹** / 保存 / 另存为 / 导出 HTML / 导出 PDF / 打开主题文件夹 / 退出 |
+| 文件 | 新建 / 打开 / **打开文件夹** / 最近打开（最多 10 个） / 保存 / 另存为 / 导出 HTML / 导出 PDF / 打开主题文件夹 / 退出 |
 | 编辑 | 撤销 / 重做 / 剪切 / 复制 / 粘贴 / 查找 / 替换 |
 | 格式 | 加粗 / 斜体 / 删除线 / 行内代码 / 代码块 / 链接 / 图片 / 表格 |
 | 段落 | 标题 1~3 / 引用 / 无序列表 / 有序列表 |
@@ -72,7 +74,7 @@ python main.py
 | 代码块 | Ctrl+Shift+C | 有序列表 | Ctrl+Shift+O |
 | 标题 1/2/3 | Ctrl+1/2/3 | 插入图片 | Ctrl+Shift+I |
 | 查找 | Ctrl+F | 替换 | Ctrl+H |
-| 下一个 / 上一个 | Ctrl+G / Ctrl+Shift+G | 关闭查找 | Esc |
+| 下一个 / 上一个 | F3 / Shift+F3（同 Ctrl+G / Ctrl+Shift+G） | 关闭查找 | Esc |
 | 保存 / 另存为 | Ctrl+S / Ctrl+Shift+S | 导出 PDF | Ctrl+Shift+P |
 | 显示/隐藏 侧栏 | Ctrl+Shift+1 | 显示/隐藏 预览 | Ctrl+Shift+2 |
 | 打开文件夹 | Ctrl+Shift+E | 下一套主题 | Ctrl+Shift+] |
@@ -84,8 +86,8 @@ python main.py
 
 代码按职责拆成包，`main.py` 只是个启动壳：
 
-```
-md_editor/
+```text
+Nibmark/
 ├─ main.py                     启动入口（薄壳，转调 nibmark.app）
 ├─ nibmark/
 │  ├─ __init__.py              版本号
@@ -93,11 +95,14 @@ md_editor/
 │  ├─ themes.py                11 套内置主题 + 界面 QSS
 │  ├─ render.py                Markdown → HTML 管线（代码块/公式占位符保护）
 │  ├─ images.py                图片落盘策略（存放位置、文件名、链接形式）
+│  ├─ files.py                 文本读写：编码/BOM 识别、原子保存
 │  ├─ settings_dialog.py       设置对话框
 │  ├─ window.py                主窗口：三栏、菜单、文件树、查找替换
 │  ├─ sample.py                启动示例文档
 │  └─ app.py                   QApplication 装配
+├─ tests/                      unittest 用例（渲染 / 图片 / 主题）
 ├─ requirements.txt            依赖
+├─ pyproject.toml              测试与静态检查配置
 ├─ 启动.bat                    双击运行
 ├─ 打包exe.bat                 一键打包 exe
 ├─ libs/                       离线资源：katex + fonts + mermaid
@@ -139,12 +144,12 @@ md_editor/
 | Typora 写法 | 在本编辑器里 | 说明 |
 | --- | --- | --- |
 | `#write { ... }` | 不生效 | 这是 Typora 的编辑区容器，本程序用 `article` / `body`，全局把 `#write` 替换成 `body` 即可 |
-| `--bg-color` 等变量 | 不生效 | 换成普通颜色值，或保留在你自己的选择器里使用 |
+| `--bg-color` 等变量 | 部分生效 | 预览里的 `:root` 变量照常生效；取界面配色时也会读 `--bg` / `--bg-color`、`--fg` / `--text-color`、`--accent` 作为兜底 |
 | CodeMirror 的代码配色 | 不生效 | 本程序代码块是 Pygments 的 `.highlight .k/.s/.c` 类，见下一节 |
 | `@import` 网络字体 | 离线时失效 | 本地字体用相对路径放 `themes/` 下 |
-| 图片背景 | 相对路径可用 | 主题 css 里的相对路径以 `themes/` 为基准 |
+| 图片背景 | 相对路径可用 | 加载主题时自动把 CSS 里的相对 `url(...)` 改写成相对该 `.css` 文件所在目录的绝对路径，不受文档位置影响 |
 
-> 程序会尝试从 `body { background-color / color }` 里读取底色，自动判断明暗，用来给界面、Mermaid 配暗色还是亮色。所以主题里**尽量写上 body 的背景色**，界面才能跟着变。
+> 程序会尝试从 `body { background-color / color }`（支持 `#hex` 和 `rgb(...)`）里读取底色，自动判断明暗，用来给界面、Mermaid 配暗色还是亮色；强调色取 `--accent` 或链接颜色。如果主题 CSS 文件名和内置主题同名，会以 `custom:原名` 单独列一项，不会覆盖内置主题。
 
 ### 3. 自定义代码配色（自动同名匹配）
 
@@ -174,7 +179,7 @@ md_editor/
 ```bat
 pip install pyinstaller
 pyinstaller --noconfirm --windowed --name Nibmark ^
-  --add-data "libs;libs" --add-data "app.ico;." main.py
+  --add-data "libs;libs" --add-data "themes;themes" --add-data "app.ico;." main.py
 ```
 
 产物在 `dist\Nibmark\Nibmark.exe`，**整个 `Nibmark` 文件夹一起发**。
@@ -182,8 +187,8 @@ pyinstaller --noconfirm --windowed --name Nibmark ^
 ### 说明
 
 - `--add-data "libs;libs"` 必须有，否则离线公式 / 流程图失效；
+- `--add-data "themes;themes"` 用来打包内置的 10 套 CSS 主题（会被放进 `_internal/themes` 作为只读内置主题加载）；用户往 exe 同级 `themes/`（或目录只读时的 `%APPDATA%\Nibmark\themes`）里放的主题也会一并加载，同名自定义主题后读的覆盖先读的；
 - 代码里已经做了 `sys._MEIPASS` 兼容，`--onefile` 单文件模式也能找到 `libs`（但单文件启动慢、易被杀软误报，推荐目录版）；
-- `themes/` 不需要打包进去：exe 首次运行会在 exe 同级目录自动创建；
 - 精简体积可在干净虚拟环境里打包，避免混入无关库。
 
 ### 做成安装包（Setup.exe）
@@ -195,7 +200,7 @@ pyinstaller --noconfirm --windowed --name Nibmark ^
 ```bat
 py -3 -m PyInstaller --noconfirm --windowed --name Nibmark ^
   --icon app.ico --exclude-module tkinter --exclude-module PIL ^
-  --add-data "libs;libs" main.py
+  --add-data "libs;libs" --add-data "themes;themes" main.py
 
 rem 删掉 DevTools 调试资源，省 84 MB
 del /q dist\Nibmark\_internal\PyQt6\Qt6\resources\qtwebengine_devtools_*
@@ -223,13 +228,27 @@ if not errorlevel 1 (
 
 ---
 
-## 七、常见问题
+## 七、开发与测试
+
+```bash
+pip install -r requirements.txt
+python -m unittest discover -s tests    # 或者 pytest
+ruff check .                            # 可选：静态检查（配置见 pyproject.toml）
+```
+
+用例覆盖：Markdown 管线（随机占位符防碰撞、围栏/公式/行内代码边界、货币 `$` 排除、HTML 白名单与 URL 清洗）、图片落盘路径（三种存放位置 + 命名 + 链接）、文本读写（BOM / UTF-16 / GB18030 识别与原子写入）、主题表与自定义 CSS 解析（颜色解析、`url()` 改写、QSS 渲染），以及离屏模式下的编辑器列表续号、多行格式化、缩进和替换逻辑。
+
+改完 `window.py` 建议手动过一遍：打开文件、粘贴截图、查找替换、切主题、导出 PDF、关掉再开（窗口大小与分栏会记住）。
+
+---
+
+## 八、常见问题
 
 **Q：预览空白 / 公式不渲染？**
 A：确认 `libs/` 里三个文件都在（`katex.min.css`、`katex.min.js`、`mermaid.min.js`）。缺失时程序会自动改用 CDN，那时必须联网。
 
 **Q：粘贴图片提示"先保存文档"？**
-A：图片按你设的规则存到某个目录，得先有文档路径才知道存哪。保存一次即可；也可以在 `文件 → 设置` 里改成固定的自定义目录。
+A：放在文档旁边的两种存法需要文档路径来算位置，先保存一次即可；如果已经在 `文件 → 设置` 里配好了自定义目录，新文档不保存也能粘贴图片（首次插入写绝对路径）。
 
 **Q：exe 启动闪退？**
 A：在该目录打开命令行运行 `Nibmark.exe`，看报错信息；多数是 `libs` 没打进去或 Python 环境混杂。
@@ -242,10 +261,15 @@ A：切一次就会记住（存在系统注册表的 `QSettings` 里），下次
 
 ---
 
-## 八、技术说明
+## 九、技术说明
 
-- Markdown 渲染：`markdown` 库（`extra` + `toc` + `sane_lists`）
-- 代码高亮：Pygments 在 Python 端编译成带 token class 的 HTML，配色由 CSS 决定，所以换主题只换 CSS，极快
+- Markdown 渲染：`markdown` 库（`extra` + `toc` + `sane_lists`），实例与 Pygments formatter / lexer 全局复用
+- 代码高亮：Pygments 在 Python 端编译成带 token class 的 HTML，配色由 CSS 决定，所以换主题只换 CSS，极快；`_code_html` 加了 256 条 LRU 缓存，打字触发重算时跳过未变化的代码块
 - 预览：`QWebEngineView.setHtml()`，`file://` 基址，配合 `LocalContentCanAccessFileUrls` 让本地 `libs` 与本地图片都能加载
+- **增量更新**：正文或主题没变时，只通过 JS 替换 `<article>` 的内 HTML 并重跑公式 / 图表，不再整页重载（省掉 2.7 MB 脚本的重复解析，也不会闪一下）；换主题、换文档、导出 PDF 这类需要整页重排的场景才走 `setHtml`
 - 大纲锚点取自 `toc_tokens` 的真实 id，点击可精准跳转
-- 防抖 280ms 渲染，并保留滚动位置
+- 防抖 280ms 渲染；内容与主题都没变时直接跳过渲染；整页重载前先读滚动位置，重载后恢复
+- 导出 PDF：等预览更新且 JS 端 `mermaid.run` 与 `document.fonts.ready` 都完成（带 15 秒兜底超时）再 `printToPdf`；页面按 A4、12 mm 页边距输出，并套用 `@media print` 白底样式
+- 预览链接拦截：外部 http(s) 链接交给系统浏览器，页内 `#锚点` 平滑滚动，相对 `.md` 链接直接在编辑器里打开（有未保存改动会先询问），禁止预览内弹窗和网页跳转
+- 窗口大小、分栏比例、侧栏与预览的显隐都记在 `QSettings` 里，「视图 → 重置布局」可一键复原；最近打开的 10 个文件也记在 `QSettings` 里
+- 外部修改防护：`QFileSystemWatcher` 监听当前文件所在目录（不占文件句柄，300ms 防抖后用磁盘 mtime 过滤无关文件变动），本地干净时自动重载，本地有未保存修改时弹窗让用户选「重新加载 / 保留当前」；保存前还会再比对一次磁盘 `st_mtime_ns`，外部改过就先确认再覆盖
