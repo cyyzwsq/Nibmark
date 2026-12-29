@@ -20,6 +20,53 @@ def add_recent(items, path, limit=10):
             out.append(old_s)
     return out[:limit]
 
+
+_FOLDER_BAD_CHARS = set('<>:"/\\|?*')
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10)}
+
+
+def validate_folder_name(name):
+    """校验新建文件夹的名称，合法返回空串，否则返回给用户看的原因。"""
+    text = (name or "").strip()
+    if not text:
+        return "文件夹名称不能为空。"
+    if text in (".", ".."):
+        return "名称不能是 . 或 .."
+    if len(text) > 255:
+        return "名称过长（最多 255 个字符）。"
+    bad = sorted({ch for ch in text if ch in _FOLDER_BAD_CHARS or ord(ch) < 32})
+    if bad:
+        shown = " ".join(ch if ord(ch) >= 32 else "控制字符" for ch in bad)
+        return f"名称不能包含以下字符：{shown}"
+    if text.endswith((" ", ".")):
+        return "名称不能以空格或句点结尾。"
+    stem = text.split(".")[0].upper()
+    if text.upper() in _WINDOWS_RESERVED or stem in _WINDOWS_RESERVED:
+        return "该名称是系统保留名，请换一个。"
+    return ""
+
+
+def create_folder(parent, name):
+    """在 parent 下新建文件夹；名称非法抛 ValueError，已存在抛 FileExistsError。"""
+    text = (name or "").strip()
+    error = validate_folder_name(text)
+    if error:
+        raise ValueError(error)
+    target = Path(parent) / text
+    target.mkdir(parents=False, exist_ok=False)
+    return target
+
+
+def resolve_new_folder_parent(folder_root, clicked_path=None):
+    """仿 VS Code 文件树：点到文件夹在其内新建，点到文件在它所在目录新建，点空白在根目录新建。"""
+    if clicked_path:
+        p = Path(clicked_path)
+        return p if p.is_dir() else p.parent
+    if folder_root:
+        return Path(folder_root)
+    return None
+
 _BOMS = (
     (b"\xef\xbb\xbf", "utf-8-sig"),
     (b"\xff\xfe\x00\x00", "utf-32"),

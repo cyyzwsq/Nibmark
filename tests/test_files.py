@@ -4,7 +4,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nibmark.files import add_recent, read_text_file, write_text_file
+from nibmark.files import (
+    add_recent,
+    create_folder,
+    read_text_file,
+    resolve_new_folder_parent,
+    validate_folder_name,
+    write_text_file,
+)
 
 
 class RecentListTests(unittest.TestCase):
@@ -69,6 +76,50 @@ class AtomicWriteTests(unittest.TestCase):
         write_text_file(p, "第二版")
         self.assertEqual(read_text_file(p), "第二版")
         self.assertEqual(list(root.iterdir()), [p])
+
+
+class FolderCreationTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+
+    def test_valid_chinese_and_spaced_names(self):
+        self.assertEqual(validate_folder_name("笔记"), "")
+        self.assertEqual(validate_folder_name(" 新 文件夹 "), "")
+        self.assertEqual(validate_folder_name("v1.2-beta_测试"), "")
+
+    def test_invalid_names_are_rejected_with_reason(self):
+        for bad in ("", "   ", ".", "..", "a/b", "a\\b", "a:b", "a*b", "a?b",
+                    "a|b", "a<b", 'a"b', "结尾.", "结尾 .", "x" * 256):
+            self.assertNotEqual(validate_folder_name(bad), "", f"{bad!r} 应被拒绝")
+        self.assertEqual(validate_folder_name(" 首尾空白 "), "")
+
+    def test_windows_reserved_names_rejected(self):
+        for bad in ("CON", "nul", "PRN", "COM1", "lpt9", "con.notes"):
+            self.assertNotEqual(validate_folder_name(bad), "", f"{bad!r} 应被拒绝")
+
+    def test_create_folder_makes_real_directory(self):
+        target = create_folder(self.root, "新目录")
+        self.assertTrue(target.is_dir())
+        self.assertEqual(target.parent, self.root)
+
+    def test_create_folder_existing_raises_file_exists(self):
+        create_folder(self.root, "重复")
+        with self.assertRaises(FileExistsError):
+            create_folder(self.root, "重复")
+
+    def test_create_folder_invalid_name_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            create_folder(self.root, "a/b")
+
+    def test_resolve_parent_uses_clicked_folder_or_file_dir_or_root(self):
+        sub = self.root / "子目录"
+        sub.mkdir()
+        f = self.root / "note.md"
+        f.write_text("# x", encoding="utf-8")
+        self.assertEqual(resolve_new_folder_parent(self.root, sub), sub)
+        self.assertEqual(resolve_new_folder_parent(self.root, f), self.root)
+        self.assertEqual(resolve_new_folder_parent(self.root, None), self.root)
+        self.assertIsNone(resolve_new_folder_parent(None, None))
 
 
 if __name__ == "__main__":

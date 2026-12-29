@@ -43,11 +43,13 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -75,7 +77,14 @@ from .config import (
     WORK_DIR,
     __version__,
 )
-from .files import add_recent, read_text_file, write_text_file
+from .files import (
+    add_recent,
+    create_folder,
+    read_text_file,
+    resolve_new_folder_parent,
+    validate_folder_name,
+    write_text_file,
+)
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
 from .render import (
     HAS_PYGMENTS,
@@ -482,6 +491,8 @@ class NibmarkWindow(QMainWindow):
         self.fs_model.setNameFilterDisables(False)   # False = 隐藏不匹配项
         self.file_tree.setModel(self.fs_model)
         self.file_tree.doubleClicked.connect(self.on_tree_activated)
+        self.file_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.file_tree.customContextMenuRequested.connect(self.show_tree_menu)
         self.file_tree.setRootIsDecorated(True)
         self.empty_hint = QLabel("还没有打开文件夹\n\n文件 → 打开文件夹…")
         self.empty_hint.setObjectName("paneTitle")
@@ -570,6 +581,7 @@ class NibmarkWindow(QMainWindow):
         # ---- 文件 ----
         m = mb.addMenu("文件(&F)")
         self._act(m, "新建", self.new_file, "Ctrl+N")
+        self._act(m, "新建文件夹…", self.new_folder)
         self._act(m, "打开…", self.open_file, "Ctrl+O")
         self._act(m, "打开文件夹…", self.open_folder, "Ctrl+Shift+E")
         self.recent_menu = m.addMenu("最近打开")
@@ -1718,6 +1730,100 @@ class NibmarkWindow(QMainWindow):
         path = Path(raw)
         if path.is_file():
             self.load_path(str(path))
+
+    # ------------------------------------------------------------ 新建文件夹
+    def _selected_tree_path(self):
+        try:
+            idx = self.file_tree.currentIndex()
+            if idx.isValid():
+                raw = self.fs_model.filePath(idx)
+                if raw:
+                    return Path(raw)
+        except Exception:
+            pass
+        return None
+
+    def show_tree_menu(self, pos):
+        """文件树右键菜单（仿 VS Code）：在选中文件夹内新建文件夹。"""
+        if not getattr(self, "folder_root", None):
+            return
+        idx = self.file_tree.indexAt(pos)
+        clicked = None
+        if idx.isValid():
+            raw = self.fs_model.filePath(idx)
+            if raw:
+                clicked = Path(raw)
+        menu = QMenu(self)
+        act_new = menu.addAction("新建文件夹…")
+        chosen = menu.exec(self.file_tree.viewport().mapToGlobal(pos))
+        if chosen is act_new:
+            parent = resolve_new_folder_parent(
+                self.folder_root, clicked or self._selected_tree_path())
+            if parent is not None:
+                self.new_folder(parent)
+
+    def new_folder(self, parent=None):
+        """在文件树当前选中位置下新建文件夹，名称非法或重名时原地重试。"""
+        root = getattr(self, "folder_root", None)
+        if not root:
+            QMessageBox.information(
+                self, "新建文件夹",
+                "请先打开一个文件夹（文件 → 打开文件夹…），再在它里面新建文件夹。")
+            return None
+        if parent is None:
+            parent = resolve_new_folder_parent(root, self._selected_tree_path())
+        if parent is None:
+            parent = Path(root)
+
+        name = ""
+        while True:
+            where = parent.name or str(parent)
+            name, ok = QInputDialog.getText(
+                self, "新建文件夹", f"在「{where}」中新建文件夹：",
+                QLineEdit.EchoMode.Normal, name)
+            if not ok:
+                return None
+            error = validate_folder_name(name)
+            if error:
+                QMessageBox.warning(self, "名称不可用", error)
+                continue
+            target = parent / name.strip()
+            if target.exists():
+                QMessageBox.warning(
+                    self, "名称不可用", f"「{target.name}」已存在，请换一个名称。")
+                name = ""
+                continue
+            try:
+                created = create_folder(parent, name)
+            except ValueError as e:
+                QMessageBox.warning(self, "名称不可用", str(e))
+                continue
+            except OSError as e:
+                QMessageBox.critical(self, "新建文件夹失败", str(e))
+                return None
+            break
+
+        self._reveal_folder(created)
+        self.statusBar().showMessage(f"已创建文件夹 {created.name}", 2500)
+        return created
+
+    def _reveal_folder(self, folder):
+        """展开父目录并在文件树里选中新建的文件夹。"""
+        try:
+            idx = self.fs_model.index(str(folder))
+            if not idx.isValid():
+                return
+            ancestors = []
+            parent_idx = idx.parent()
+            while parent_idx.isValid():
+                ancestors.append(parent_idx)
+                parent_idx = parent_idx.parent()
+            for a in reversed(ancestors):
+                self.file_tree.expand(a)
+            self.file_tree.setCurrentIndex(idx)
+            self.file_tree.scrollTo(idx)
+        except Exception:
+            pass
 
     def save_file(self):
         if not self.current_file:
