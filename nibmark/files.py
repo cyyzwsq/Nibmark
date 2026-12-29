@@ -67,6 +67,86 @@ def resolve_new_folder_parent(folder_root, clicked_path=None):
         return Path(folder_root)
     return None
 
+
+_DOC_SUFFIXES = (".md", ".markdown", ".mdown", ".txt")
+
+
+def normalize_doc_name(name, default_suffix=".md"):
+    """补全文档后缀并校验文件名，返回最终文件名；名称非法抛 ValueError。"""
+    text = (name or "").strip()
+    error = validate_folder_name(text)
+    if error:
+        raise ValueError(error)
+    if not text.lower().endswith(_DOC_SUFFIXES):
+        text = text + default_suffix
+    if len(text) > 255:
+        raise ValueError("名称过长（最多 255 个字符）。")
+    return text
+
+
+def create_doc_file(parent, name, content=""):
+    """在 parent 下新建文档文件；名称非法抛 ValueError，已存在抛 FileExistsError。"""
+    filename = normalize_doc_name(name)
+    target = Path(parent) / filename
+    with open(target, "x", encoding="utf-8", newline="") as f:
+        f.write(content)
+    return target
+
+
+def rename_entry(path, new_name):
+    """重命名文件或文件夹；文档改名时缺后缀会自动补回原后缀。"""
+    p = Path(path)
+    text = (new_name or "").strip()
+    error = validate_folder_name(text)
+    if error:
+        raise ValueError(error)
+    if p.is_file() and not text.lower().endswith(_DOC_SUFFIXES):
+        text += p.suffix or ".md"
+    if len(text) > 255:
+        raise ValueError("名称过长（最多 255 个字符）。")
+    target = p.with_name(text)
+    same_key = _path_key(target) == _path_key(p)
+    if same_key and str(target) == str(p):
+        return p
+    if not same_key and target.exists():
+        raise FileExistsError(f"「{text}」已存在")
+    os.rename(p, target)
+    return target
+
+
+def _path_key(path):
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def path_is_within(path, parent):
+    """path 是否就是 parent 或位于它的子目录里（按系统大小写规则比较）。"""
+    if not path or not parent:
+        return False
+    kp, kc = _path_key(path), _path_key(parent)
+    return kp == kc or kp.startswith(kc + os.sep)
+
+
+def replace_path_prefix(items, old, new):
+    """把列表里等于 old 或以 old 为父目录的路径替换成 new 下的对应路径。"""
+    out = []
+    for item in items or []:
+        s = str(item)
+        if not path_is_within(s, old):
+            out.append(s)
+            continue
+        if _path_key(s) == _path_key(old):
+            out.append(str(Path(new)))
+        else:
+            rel = os.path.relpath(s, str(old))
+            out.append(str(Path(new) / rel))
+    return out
+
+
+def remove_path_prefix(items, target):
+    """去掉列表里等于 target 或以 target 为父目录的路径。"""
+    return [str(item) for item in (items or [])
+            if not path_is_within(str(item), target)]
+
 _BOMS = (
     (b"\xef\xbb\xbf", "utf-8-sig"),
     (b"\xff\xfe\x00\x00", "utf-32"),

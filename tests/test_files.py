@@ -6,8 +6,14 @@ from pathlib import Path
 
 from nibmark.files import (
     add_recent,
+    create_doc_file,
     create_folder,
+    normalize_doc_name,
+    path_is_within,
     read_text_file,
+    remove_path_prefix,
+    rename_entry,
+    replace_path_prefix,
     resolve_new_folder_parent,
     validate_folder_name,
     write_text_file,
@@ -120,6 +126,62 @@ class FolderCreationTests(unittest.TestCase):
         self.assertEqual(resolve_new_folder_parent(self.root, f), self.root)
         self.assertEqual(resolve_new_folder_parent(self.root, None), self.root)
         self.assertIsNone(resolve_new_folder_parent(None, None))
+
+
+class DocFileTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+
+    def test_normalize_doc_name_appends_default_suffix(self):
+        self.assertEqual(normalize_doc_name("笔记"), "笔记.md")
+        self.assertEqual(normalize_doc_name("笔记.txt"), "笔记.txt")
+        self.assertEqual(normalize_doc_name(" 笔记 "), "笔记.md")
+
+    def test_normalize_doc_name_rejects_invalid(self):
+        for bad in ("", "  ", "a/b", "CON", "结尾."):
+            with self.assertRaises(ValueError):
+                normalize_doc_name(bad)
+
+    def test_create_doc_file_writes_empty_and_refuses_existing(self):
+        p = create_doc_file(self.root, "新笔记")
+        self.assertTrue(p.is_file())
+        self.assertEqual(p.read_text(encoding="utf-8"), "")
+        with self.assertRaises(FileExistsError):
+            create_doc_file(self.root, "新笔记.md")
+
+    def test_rename_file_keeps_suffix(self):
+        f = self.root / "旧.md"
+        f.write_text("x", encoding="utf-8")
+        new = rename_entry(f, "新名字")
+        self.assertEqual(new.name, "新名字.md")
+        self.assertTrue(new.is_file())
+        self.assertFalse(f.exists())
+
+    def test_rename_file_to_existing_raises(self):
+        (self.root / "a.md").write_text("a", encoding="utf-8")
+        (self.root / "b.md").write_text("b", encoding="utf-8")
+        with self.assertRaises(FileExistsError):
+            rename_entry(self.root / "a.md", "b")
+
+    def test_rename_folder_and_invalid_name(self):
+        d = self.root / "文件夹"
+        d.mkdir()
+        new = rename_entry(d, "改名")
+        self.assertEqual(new, self.root / "改名")
+        with self.assertRaises(ValueError):
+            rename_entry(new, "a/b")
+
+    def test_path_helpers_handle_prefix_and_children(self):
+        self.assertTrue(path_is_within(r"D:\root\a.md", r"D:\root"))
+        self.assertFalse(path_is_within(r"D:\root2\a.md", r"D:\root"))
+        self.assertFalse(path_is_within("", r"D:\root"))
+        items = [r"D:\root\a.md", r"D:\root\sub\b.md", r"D:\other\c.md"]
+        self.assertEqual(
+            replace_path_prefix(items, r"D:\root", r"D:\new"),
+            [r"D:\new\a.md", r"D:\new\sub\b.md", r"D:\other\c.md"])
+        self.assertEqual(
+            remove_path_prefix(items, r"D:\root"),
+            [r"D:\other\c.md"])
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from PyQt6.QtCore import (
     QBuffer,
     QByteArray,
     QDir,
+    QFile,
     QFileSystemWatcher,
     QMarginsF,
     QSettings,
@@ -38,6 +39,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -79,8 +81,14 @@ from .config import (
 )
 from .files import (
     add_recent,
+    create_doc_file,
     create_folder,
+    normalize_doc_name,
+    path_is_within,
     read_text_file,
+    remove_path_prefix,
+    rename_entry,
+    replace_path_prefix,
     resolve_new_folder_parent,
     validate_folder_name,
     write_text_file,
@@ -131,6 +139,7 @@ SHORTCUT_HELP = [
     ("视图", [
         ("侧边栏（文件树 / 大纲）", "Ctrl+Shift+1"), ("显示预览", "Ctrl+Shift+2"),
         ("下一套主题", "Ctrl+Shift+]"),
+        ("全屏", "F11"),
         ("查找栏开关", "Ctrl+F"),
     ]),
     ("其他", [
@@ -653,6 +662,8 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "下一套主题", self.next_theme, "Ctrl+Shift+]")
         self._act(m, "重新加载主题", self.refresh_themes)
         m.addSeparator()
+        self.act_fullscreen = self._act(m, "全屏", self.toggle_fullscreen,
+                                        "F11", checkable=True)
         self._act(m, "重置布局", self.reset_layout)
 
         # ---- 帮助 ----
@@ -741,6 +752,22 @@ class NibmarkWindow(QMainWindow):
         self._refresh_view_actions()
         self.render_now()
         self.statusBar().showMessage("布局已重置", 2000)
+
+    def toggle_fullscreen(self):
+        """进入 / 退出全屏（F11）。"""
+        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+
+    def changeEvent(self, event):                    # noqa: N802 (Qt 命名)
+        if event.type() == event.Type.WindowStateChange:
+            self._sync_fullscreen_action()
+        super().changeEvent(event)
+
+    def _sync_fullscreen_action(self):
+        act = getattr(self, "act_fullscreen", None)
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(self.isFullScreen())
+            act.blockSignals(False)
 
     # ------------------------------------------------------------ 帮助
     def show_shortcuts(self):
@@ -1254,7 +1281,12 @@ class NibmarkWindow(QMainWindow):
         self.editor.setFocus()
 
     def escape_action(self):
-        self.close_find() if self.find_bar.isVisible() else self.editor.setFocus()
+        if self.find_bar.isVisible():
+            self.close_find()
+        elif self.isFullScreen():
+            self.showNormal()
+        else:
+            self.editor.setFocus()
 
     def _flags(self, backward=False):
         flags = QTextDocument.FindFlag(0)
@@ -1744,8 +1776,9 @@ class NibmarkWindow(QMainWindow):
         return None
 
     def show_tree_menu(self, pos):
-        """文件树右键菜单（仿 VS Code）：在选中文件夹内新建文件夹。"""
-        if not getattr(self, "folder_root", None):
+        """文件树右键菜单（仿 VS Code）：新建、重命名、删除、在资源管理器中显示。"""
+        root = getattr(self, "folder_root", None)
+        if not root:
             return
         idx = self.file_tree.indexAt(pos)
         clicked = None
@@ -1753,14 +1786,167 @@ class NibmarkWindow(QMainWindow):
             raw = self.fs_model.filePath(idx)
             if raw:
                 clicked = Path(raw)
+        target = clicked or self._selected_tree_path()
         menu = QMenu(self)
-        act_new = menu.addAction("新建文件夹…")
+        act_new_file = menu.addAction("新建文件…")
+        act_new_folder = menu.addAction("新建文件夹…")
+        act_rename = act_delete = act_reveal = act_copy = None
+        if target is not None:
+            menu.addSeparator()
+            act_rename = menu.addAction("重命名…")
+            act_delete = menu.addAction("移到回收站")
+            act_reveal = menu.addAction("在资源管理器中显示")
+            act_copy = menu.addAction("复制路径")
         chosen = menu.exec(self.file_tree.viewport().mapToGlobal(pos))
-        if chosen is act_new:
-            parent = resolve_new_folder_parent(
-                self.folder_root, clicked or self._selected_tree_path())
-            if parent is not None:
+        if chosen is None:
+            return
+        if chosen is act_new_file or chosen is act_new_folder:
+            parent = resolve_new_folder_parent(root, clicked or target)
+            if parent is None:
+                parent = Path(root)
+            if chosen is act_new_file:
+                self.new_file_in(parent)
+            else:
                 self.new_folder(parent)
+        elif chosen is act_rename:
+            self.rename_tree_target(target)
+        elif chosen is act_delete:
+            self.delete_tree_target(target)
+        elif chosen is act_reveal:
+            self.reveal_in_explorer(target)
+        elif chosen is act_copy:
+            QApplication.clipboard().setText(str(target))
+
+    def new_file_in(self, parent):
+        """在指定目录下新建 Markdown 文件并打开；名称非法或重名时原地重试。"""
+        parent = Path(parent)
+        name = ""
+        while True:
+            where = parent.name or str(parent)
+            name, ok = QInputDialog.getText(
+                self, "新建文件", f"在「{where}」中新建文件：",
+                QLineEdit.EchoMode.Normal, name)
+            if not ok:
+                return None
+            try:
+                filename = normalize_doc_name(name)
+            except ValueError as e:
+                QMessageBox.warning(self, "名称不可用", str(e))
+                continue
+            target = parent / filename
+            if target.exists():
+                QMessageBox.warning(
+                    self, "名称不可用", f"「{filename}」已存在，请换一个名称。")
+                name = ""
+                continue
+            try:
+                created = create_doc_file(parent, name)
+            except ValueError as e:
+                QMessageBox.warning(self, "名称不可用", str(e))
+                continue
+            except OSError as e:
+                QMessageBox.critical(self, "新建文件失败", str(e))
+                return None
+            break
+        self.load_path(str(created))
+        self._reveal_folder(created)
+        self.statusBar().showMessage(f"已创建 {created.name}", 2500)
+        return created
+
+    def rename_tree_target(self, target):
+        """重命名文件树里选中的文件或文件夹，并同步当前文档与最近打开列表。"""
+        target = Path(target)
+        if not target.exists():
+            return None
+        old = str(target)
+        new_name, ok = QInputDialog.getText(
+            self, "重命名", f"将「{target.name}」重命名为：",
+            QLineEdit.EchoMode.Normal, target.name)
+        if not ok:
+            return None
+        try:
+            new_path = rename_entry(target, new_name)
+        except ValueError as e:
+            QMessageBox.warning(self, "名称不可用", str(e))
+            return None
+        except FileExistsError as e:
+            QMessageBox.warning(self, "名称不可用", str(e))
+            return None
+        except OSError as e:
+            QMessageBox.critical(self, "重命名失败", str(e))
+            return None
+        if str(new_path) == old:
+            return new_path
+        self._sync_paths_after_move(old, str(new_path))
+        self._reveal_folder(new_path)
+        self.statusBar().showMessage(f"已重命名为 {new_path.name}", 2500)
+        return new_path
+
+    def delete_tree_target(self, target):
+        """把文件或文件夹移到回收站（可恢复）。删除前先确认。"""
+        target = Path(target)
+        if not target.exists():
+            return False
+        if target.resolve() == Path(self.folder_root).resolve():
+            QMessageBox.information(self, "不能删除", "不能删除当前打开的根文件夹。")
+            return False
+        kind = "文件夹" if target.is_dir() else "文件"
+        reply = QMessageBox.question(
+            self, f"删除{kind}",
+            f"要把{kind}「{target.name}」移到回收站吗？\n"
+            "（在系统回收站里可以恢复）",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return False
+        # 当前打开的文档被删除：先放弃未保存状态，避免之后误写回磁盘
+        cur = self.current_file
+        if cur and path_is_within(cur, str(target)):
+            self.current_file = None
+            self._set_dirty(False)
+            self._record_disk_state()
+            self._watch_current_file()
+            self._update_title()
+        ok = QFile.moveToTrash(str(target))
+        if not ok:
+            QMessageBox.warning(self, "删除失败", f"无法把「{target.name}」移到回收站。")
+            return False
+        self.recent_files = remove_path_prefix(self.recent_files, str(target))
+        self.settings.setValue(KEY_RECENT_FILES, self.recent_files)
+        self._rebuild_recent_menu()
+        self.statusBar().showMessage(f"已移到回收站：{target.name}", 2500)
+        return True
+
+    def reveal_in_explorer(self, target):
+        """在系统资源管理器中显示指定文件或文件夹。"""
+        if not target:
+            return
+        p = Path(target)
+        try:
+            if sys.platform.startswith("win"):
+                if p.is_dir():
+                    os.startfile(str(p))
+                else:
+                    subprocess.Popen(["explorer", "/select,", str(p)])
+            elif sys.platform == "darwin":
+                args = ["open", "-R", str(p)] if p.is_file() else ["open", str(p)]
+                subprocess.Popen(args)
+            else:
+                subprocess.Popen(["xdg-open", str(p if p.is_dir() else p.parent)])
+        except Exception as e:
+            QMessageBox.information(self, "打开位置", f"{p}\n\n{e}")
+
+    def _sync_paths_after_move(self, old, new):
+        """重命名后被移动的路径：当前文档、最近打开列表一起改到新位置。"""
+        if self.current_file and path_is_within(self.current_file, old):
+            self.current_file = replace_path_prefix([self.current_file], old, new)[0]
+            self._update_title()
+            self._record_disk_state()
+            self._watch_current_file()
+        self.recent_files = replace_path_prefix(self.recent_files, old, new)
+        self.settings.setValue(KEY_RECENT_FILES, self.recent_files)
+        self._rebuild_recent_menu()
 
     def new_folder(self, parent=None):
         """在文件树当前选中位置下新建文件夹，名称非法或重名时原地重试。"""
