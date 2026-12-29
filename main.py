@@ -6,7 +6,11 @@
     config.py   路径与常量
     themes.py   11 套主题 + 界面 QSS
     render.py   Markdown -> HTML 管线
+    highlight.py 源码区语法高亮
     images.py   图片落盘策略（存放位置可配）
+    session.py  会话恢复（上次文件 / 光标）
+    recovery.py 未保存草稿快照
+    errors.py   日志与异常兜底
     settings_dialog.py  设置对话框
     window.py   主窗口
     app.py      QApplication 装配

@@ -506,5 +506,78 @@ class SyncScrollTests(unittest.TestCase):
             self.assertIn(needle, html)
 
 
+class GutterAndSpacingTests(unittest.TestCase):
+    """行号栏只占左侧留白，行距是块格式，都不能改文本或把文档标脏。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.e = _Editor(None)
+
+    def test_gutter_margin_follows_visibility(self):
+        self.assertGreater(self.e.line_number_area_width(), 0)
+        self.assertEqual(self.e.viewportMargins().left(),
+                         self.e.line_number_area_width())
+        self.e.set_line_numbers_visible(False)
+        self.assertEqual(self.e.line_number_area_width(), 0)
+        self.assertEqual(self.e.viewportMargins().left(), 0)
+        self.e.set_line_numbers_visible(True)
+        self.assertEqual(self.e.viewportMargins().left(),
+                         self.e.line_number_area_width())
+
+    def test_gutter_widens_for_more_digits(self):
+        self.e.setPlainText("a")
+        narrow = self.e.line_number_area_width()
+        self.e.setPlainText("\n".join("a" for _ in range(1200)))
+        self.assertGreater(self.e.line_number_area_width(), narrow)
+
+    def test_line_spacing_set_without_touching_text(self):
+        self.e.setPlainText("第一行\n第二行")
+        fmt = self.e.document().firstBlock().blockFormat()
+        self.assertEqual(int(round(fmt.lineHeight())), _Editor.LINE_SPACING)
+        self.assertEqual(self.e.toPlainText(), "第一行\n第二行")
+        self.assertFalse(self.e.document().isModified())
+
+    def test_clear_keeps_line_spacing(self):
+        self.e.setPlainText("正文")
+        self.e.clear()
+        fmt = self.e.document().firstBlock().blockFormat()
+        self.assertEqual(int(round(fmt.lineHeight())), _Editor.LINE_SPACING)
+
+    def test_centered_column_adds_symmetric_insets(self):
+        self.e.resize(1400, 600)
+        self.e.set_centered(False)
+        gutter = self.e.viewportMargins().left()
+        self.e.set_centered(True)
+        left = self.e.viewportMargins().left()
+        right = self.e.viewportMargins().right()
+        self.assertGreater(left, gutter)
+        self.assertEqual(right, left - gutter)
+        self.assertLessEqual(1400 - left - right, _Editor.MAX_TEXT_WIDTH + 2)
+
+    def test_narrow_editor_is_not_centered(self):
+        self.e.resize(760, 600)
+        self.e.set_centered(True)
+        self.assertEqual(self.e.viewportMargins().right(), 0)
+        self.assertEqual(self.e.viewportMargins().left(),
+                         self.e.line_number_area_width())
+
+    def test_current_line_band_and_find_highlights_coexist(self):
+        from PyQt6.QtWidgets import QTextEdit
+        self.e.setPlainText("第一行\n第二行")
+        hit = QTextEdit.ExtraSelection()
+        hit.cursor = QTextCursor(self.e.document())
+        stub = types.SimpleNamespace(editor=self.e, _find_selections=[hit],
+                                     _band_color=self.e.line_band_color(),
+                                     line_numbers=True)
+        NibmarkWindow._refresh_extra_selections(stub)
+        self.assertEqual(len(self.e.extraSelections()), 2)
+        stub.line_numbers = False
+        NibmarkWindow._refresh_extra_selections(stub)
+        self.assertEqual(len(self.e.extraSelections()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

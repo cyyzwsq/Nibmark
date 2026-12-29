@@ -2,6 +2,7 @@
 """主窗口：三栏布局、菜单栏、文件树、查找替换、主题与偏好。"""
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -15,8 +16,10 @@ from PyQt6.QtCore import (
     QFile,
     QFileSystemWatcher,
     QMarginsF,
+    QRect,
     QRegularExpression,
     QSettings,
+    QSize,
     Qt,
     QTimer,
     QUrl,
@@ -33,9 +36,13 @@ from PyQt6.QtGui import (
     QKeySequence,
     QPageLayout,
     QPageSize,
+    QPainter,
+    QPalette,
+    QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
+    QTextFormat,
 )
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -59,6 +66,7 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTextEdit,
+    QToolBar,
     QToolButton,
     QTreeView,
     QVBoxLayout,
@@ -68,19 +76,32 @@ from PyQt6.QtWidgets import (
 from .config import (
     APP_NAME,
     BUILTIN_THEME_DIR,
+    DEFAULT_FONT_SIZE,
+    FONT_SIZE_MAX,
+    FONT_SIZE_MIN,
     HIGHLIGHT_DIR,
     KEY_AUTO_SAVE,
+    KEY_FONT_SIZE,
     KEY_IMAGE_DIR,
     KEY_IMAGE_MODE,
     KEY_IMAGE_NAMING,
+    KEY_LINE_NUMBERS,
+    KEY_SYNTAX_HL,
     KEY_THEME,
+    KEY_TOOLBAR,
+    KEY_WORD_WRAP,
+    KEY_ZOOM,
     RES_DIR,
     SETTINGS_APP,
     SETTINGS_ORG,
     THEME_DIR,
     WORK_DIR,
+    ZOOM_MAX,
+    ZOOM_MIN,
     __version__,
+    user_data_dir,
 )
+from .errors import log_dir
 from .files import (
     add_recent,
     create_doc_file,
@@ -96,7 +117,16 @@ from .files import (
     validate_folder_name,
     write_text_file,
 )
+from .highlight import MarkdownHighlighter
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
+from .recovery import (
+    clear_draft,
+    draft_cursor,
+    draft_summary,
+    load_draft,
+    save_draft,
+    should_offer_recovery,
+)
 from .render import (
     HAS_PYGMENTS,
     page_html,
@@ -105,6 +135,14 @@ from .render import (
     standalone_page_html,
 )
 from .sample import SAMPLE_DOC
+from .session import (
+    SessionState,
+    choose_startup,
+    is_first_run,
+    mark_started,
+    read_session,
+    write_session,
+)
 from .settings_dialog import SettingsDialog
 from .themes import THEME_ORDER, THEMES, absolutize_css_urls, blended, build_qss, is_dark_color
 
@@ -142,12 +180,15 @@ SHORTCUT_HELP = [
     ]),
     ("视图", [
         ("侧边栏（文件树 / 大纲）", "Ctrl+Shift+1"), ("显示预览", "Ctrl+Shift+2"),
+        ("专注模式", "Ctrl+Shift+F"),
+        ("放大 / 缩小", "Ctrl+= / Ctrl+-"), ("实际大小", "Ctrl+Shift+0"),
+        ("自动换行", "Alt+Z"),
         ("下一套主题", "Ctrl+Shift+]"),
         ("全屏", "F11"),
         ("查找栏开关", "Ctrl+F"),
     ]),
     ("其他", [
-        ("设置（图片位置）", "Ctrl+,"), ("快捷键一览", "F1"),
+        ("设置", "Ctrl+,"), ("快捷键一览", "F1"), ("退出全屏 / 关闭查找", "Esc"),
     ]),
 ]
 
@@ -156,20 +197,175 @@ def _make_settings() -> QSettings:
     return QSettings(SETTINGS_ORG, SETTINGS_APP)
 
 
+class _LineNumberArea(QWidget):
+    """编辑器左侧行号栏：自身不存状态，绘制全部交给编辑器。"""
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self._editor = editor
+
+    def sizeHint(self):                       # noqa: N802
+        return QSize(self._editor.line_number_area_width(), 0)
+
+    def paintEvent(self, event):               # noqa: N802
+        self._editor.paint_line_numbers(event)
+
+
 class _Editor(QPlainTextEdit):
     """粘贴 / 拖入交给主窗口处理（图片落盘），另外处理列表回车续号与多行缩进。
 
     canInsertFromMimeData / insertFromMimeData 是 C++ 侧的虚函数，
     必须在类上重写才会被 Qt 调到；给实例挂属性是无效的。
+
+    行号栏用 viewportMargins 让出左侧一条，宽度随字号与总行数变化；
+    只用 QWidget 自绘，不改文档内容，所以不会被当成"未保存"。
     """
 
     def __init__(self, window, parent=None):
         super().__init__(parent)
         self._window = window
+        self._line_numbers = True
+        self._centered = False
+        self._gutter_bg = QColor("#f6f8fa")
+        self._gutter_line = QColor("#e5e7eb")
+        self._gutter_fg = QColor("#8b949e")
+        self._gutter_cur = QColor("#0969da")
+        self._line_band = QColor(9, 105, 218, 20)
+        self._gutter = _LineNumberArea(self)
+        self.blockCountChanged.connect(self._update_gutter_width)
+        self.updateRequest.connect(self._on_update_request)
+        self.cursorPositionChanged.connect(self._gutter.update)
+        self._update_gutter_width()
 
+    # ---- 行号栏
+    def line_number_area_width(self):
+        if not self._line_numbers:
+            return 0
+        digits = max(2, len(str(max(1, self.blockCount()))))
+        return 16 + self.fontMetrics().horizontalAdvance("0") * digits
+
+    def set_line_numbers_visible(self, on):
+        self._line_numbers = bool(on)
+        self._gutter.setVisible(self._line_numbers)
+        self._update_gutter_width()
+
+    def line_numbers_visible(self):
+        return self._line_numbers
+
+    def line_band_color(self):
+        return QColor(self._line_band)
+
+    def apply_gutter_theme(self, theme):
+        """行号栏与当前行底色都从主题派生，换主题一起换。"""
+        self._gutter_bg = QColor(theme["panel"])
+        self._gutter_line = QColor(theme["line"])
+        self._gutter_fg = QColor(theme["sub"])
+        self._gutter_cur = QColor(theme["accent"])
+        self._line_band = QColor(theme["accent"])
+        self._line_band.setAlpha(26 if is_dark_color(theme["bg"]) else 20)
+        self._gutter.update()
+
+    def refresh_line_numbers(self):
+        self._update_gutter_width()
+
+    # ---- 居中书写（专注模式）
+    MAX_TEXT_WIDTH = 980     # 版心最宽多少像素，超过就两侧留白
+
+    def set_centered(self, on):
+        self._centered = bool(on)
+        self._update_gutter_width()
+
+    def is_centered(self):
+        return self._centered
+
+    def _text_insets(self):
+        """返回 (左, 右) 边距：行号栏在最左，居中时两侧再各加一段等宽留白。"""
+        gutter = self.line_number_area_width()
+        if not self._centered:
+            return gutter, 0
+        extra = max(0, (self.width() - gutter - self.MAX_TEXT_WIDTH) // 2)
+        return gutter + extra, extra
+
+    def _update_gutter_width(self, *_):
+        left, right = self._text_insets()
+        self.setViewportMargins(left, 0, right, 0)
+        self._place_gutter()
+
+    def _place_gutter(self):
+        cr = self.contentsRect()
+        width = self.line_number_area_width()
+        left, _ = self._text_insets()
+        self._gutter.setGeometry(
+            QRect(cr.left() + left - width, cr.top(), width, cr.height()))
+
+    def resizeEvent(self, event):              # noqa: N802
+        super().resizeEvent(event)
+        self._update_gutter_width()
+
+    def _on_update_request(self, rect, dy):
+        if self._line_numbers:
+            if dy:
+                self._gutter.scroll(0, dy)
+            else:
+                self._gutter.update(0, rect.y(), self._gutter.width(), rect.height())
+
+    def paint_line_numbers(self, event):
+        painter = QPainter(self._gutter)
+        painter.fillRect(event.rect(), self._gutter_bg)
+
+        block = self.firstVisibleBlock()
+        number = block.blockNumber()
+        offset = self.contentOffset()
+        top = self.blockBoundingGeometry(block).translated(offset).top()
+        bottom = top + self.blockBoundingRect(block).height()
+        cursor_block = self.textCursor().blockNumber()
+        metrics = self.fontMetrics()
+        painter.setFont(self.font())
+        text_width = self._gutter.width() - 16
+
+        while block.isValid() and top <= event.rect().bottom():
+            if block.isVisible() and bottom >= event.rect().top():
+                painter.setPen(self._gutter_cur if number == cursor_block
+                               else self._gutter_fg)
+                painter.drawText(0, int(top), text_width, int(metrics.height()),
+                                 Qt.AlignmentFlag.AlignRight, str(number + 1))
+            block = block.next()
+            top = bottom
+            bottom = top + self.blockBoundingRect(block).height()
+            number += 1
+
+        painter.setPen(self._gutter_line)
+        right = self._gutter.width() - 1
+        painter.drawLine(right, event.rect().top(), right, event.rect().bottom())
+
+    # ---- 排版
+    LINE_SPACING = 145       # 百分比行距。预览正文是 1.75，源码区取略紧的 1.45
+
+    def setPlainText(self, text):            # noqa: N802
+        super().setPlainText(text)
+        self.apply_line_spacing()
+        self.document().setModified(False)
+
+    def clear(self):                         # noqa: N802
+        # clear() 会重置文档格式，单独补一次行距，否则新建文档会回到 1.0 行距
+        super().clear()
+        self.apply_line_spacing()
+
+    def apply_line_spacing(self):
+        """统一行距：块格式重设一次，不改文本、不产生"未保存"。"""
+        fmt = QTextBlockFormat()
+        fmt.setLineHeight(
+            self.LINE_SPACING,
+            QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        cursor = QTextCursor(self.document())
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.mergeBlockFormat(fmt)
+        cursor.clearSelection()
+        self.document().clearUndoRedoStacks()
+
+    # ---- 文本交互
     def canInsertFromMimeData(self, source):        # noqa: N802 (Qt 命名)
         return self._window._can_insert_mime(source)
-
     def insertFromMimeData(self, source):           # noqa: N802
         self._window._insert_mime(source)
 
@@ -405,6 +601,7 @@ class NibmarkWindow(QMainWindow):
         elif sys.platform.startswith("win"):
             self.setWindowIcon(QIcon(sys.executable))
         self.resize(1380, 920)
+        self.setMinimumSize(940, 600)
         self.setAcceptDrops(True)
 
         self.settings = _make_settings()
@@ -426,6 +623,16 @@ class NibmarkWindow(QMainWindow):
         self.sync_scroll = self._load_sync_scroll()
         self._sync_guard = 0.0
 
+        # 源码区排版：字号、自动换行、语法高亮，以及视图缩放
+        self.font_size = self._load_font_size()
+        self.word_wrap = self._load_flag(KEY_WORD_WRAP, True)
+        self.syntax_highlight = self._load_flag(KEY_SYNTAX_HL, True)
+        self.line_numbers = self._load_flag(KEY_LINE_NUMBERS, True)
+        self.format_bar_visible = self._load_flag(KEY_TOOLBAR, True)
+        self.focus_mode = False
+        self._focus_prev = None
+        self.zoom = self._load_zoom()
+
         self.assets = resolve_assets()
         self.custom_themes = {}
         self.highlight_css = {}
@@ -441,6 +648,8 @@ class NibmarkWindow(QMainWindow):
         self._pending_scroll = None
         self._committed = False
         self._pending_pdf = None
+        self._recovering = False
+        self._skip_draft_prompt = False
 
         THEME_DIR.mkdir(parents=True, exist_ok=True)
         HIGHLIGHT_DIR.mkdir(parents=True, exist_ok=True)
@@ -477,32 +686,50 @@ class NibmarkWindow(QMainWindow):
         self._autosave_timer.timeout.connect(self._autosave_tick)
         self._apply_autosave_interval()
 
+        # 未保存内容的草稿快照：比自动保存更勤，专门防进程异常退出
+        self._recovery_timer = QTimer(self)
+        self._recovery_timer.setInterval(15000)
+        self._recovery_timer.timeout.connect(self._snapshot_draft)
+        self._recovery_timer.start()
+
         self._build_ui()
         self._build_menubar()
+        self._build_toolbar()
         self._register_shortcuts()
         self._restore_view_state()
         self._refresh_view_actions()
         self.preview.loadFinished.connect(self._on_preview_loaded)
         self.preview.page().pdfPrintingFinished.connect(self._on_pdf_written)
 
-        self.editor.setPlainText(SAMPLE_DOC)
+        # 恢复上次会话；首次运行才把示例文档当作欢迎页
+        self._start_session()
         self._dirty = False
         self._update_title()
         self.apply_theme()
         self.render_now()
+        self.apply_zoom()
+        QTimer.singleShot(0, self._maybe_recover_draft)
 
     # ------------------------------------------------------------ 构建
     def _build_ui(self):
         self.editor = _Editor(self)
         self.editor.setObjectName("editor")
         self.editor.setFrameShape(QFrame.Shape.NoFrame)
-        mono = QFont("Consolas")
-        mono.setStyleHint(QFont.StyleHint.Monospace)
-        mono.setPointSize(11)
-        self.editor.setFont(mono)
-        self.editor.setTabStopDistance(32)
+        self._apply_editor_font()
         self.editor.setPlaceholderText("在这里写 Markdown …")
-        self.editor.textChanged.connect(self.on_text_changed)
+        self.editor.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.WidgetWidth if self.word_wrap
+            else QPlainTextEdit.LineWrapMode.NoWrap)
+        # 只认真实文本改动：语法高亮 rehighlight 也会发 textChanged，不该算未保存
+        self.editor.document().contentsChange.connect(self.on_contents_change)
+        self.editor.cursorPositionChanged.connect(self._update_cursor_status)
+        self.editor.selectionChanged.connect(self._update_cursor_status)
+        self.highlighter = MarkdownHighlighter(
+            self.editor.document(), self.current_theme(), self.syntax_highlight)
+        self.editor.set_line_numbers_visible(self.line_numbers)
+        # 查找高亮与“当前行”底色共用 extraSelections：各存一份，合成后再设给编辑器
+        self._find_selections = []
+        self._band_color = self.editor.line_band_color()
 
         # 同步滚动：编辑器 → 预览（节流）；预览 → 编辑器走页面控制台上报
         self._scroll_sync_timer = QTimer(self)
@@ -547,6 +774,7 @@ class NibmarkWindow(QMainWindow):
 
         def mk(text, slot, tip=""):
             b = QPushButton(text)
+            b.setObjectName("flatBtn")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip(tip or text)
             b.clicked.connect(slot)
@@ -665,6 +893,7 @@ class NibmarkWindow(QMainWindow):
 
         top = QSplitter(Qt.Orientation.Horizontal)
         top.setChildrenCollapsible(False)
+        top.setHandleWidth(6)          # 视觉上仍是 1px 细线，但抓取区更宽
         top.addWidget(left)
         top.addWidget(self.editor)
         top.addWidget(self.preview)
@@ -682,8 +911,18 @@ class NibmarkWindow(QMainWindow):
         hv.addWidget(top, 1)
         self.setCentralWidget(holder)
 
-        self.status_label = QLabel("")
+        self.pos_label = QLabel("行 1，列 1")
+        self.pos_label.setObjectName("statusPos")
+        self.statusBar().addPermanentWidget(self.pos_label)
+
+        self.status_label = QLabel("")          # 字数与阅读时长
+        self.status_label.setObjectName("statusCount")
         self.statusBar().addPermanentWidget(self.status_label)
+
+        self.theme_label = QLabel("")
+        self.theme_label.setObjectName("statusTheme")
+        self.statusBar().addPermanentWidget(self.theme_label)
+        self._update_cursor_status()
 
     def _act(self, menu, text, slot, shortcut=None, checkable=False, checked=False):
         act = QAction(text, self)
@@ -770,6 +1009,8 @@ class NibmarkWindow(QMainWindow):
                                      "Ctrl+Shift+1", checkable=True, checked=True)
         self.act_preview = self._act(m, "预览", self.toggle_preview,
                                      "Ctrl+Shift+2", checkable=True, checked=True)
+        self.act_toolbar = self._act(m, "格式工具条", self.toggle_format_bar,
+                                     checkable=True, checked=self.format_bar_visible)
         self.act_sync_scroll = self._act(m, "同步滚动", self.toggle_sync_scroll,
                                          checkable=True, checked=self.sync_scroll)
         m.addSeparator()
@@ -778,6 +1019,20 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "下一套主题", self.next_theme, "Ctrl+Shift+]")
         self._act(m, "重新加载主题", self.refresh_themes)
         m.addSeparator()
+        self.act_line_numbers = self._act(m, "行号与当前行", self.toggle_line_numbers,
+                                          checkable=True, checked=self.line_numbers)
+        self.act_wrap = self._act(m, "自动换行", self.toggle_word_wrap, "Alt+Z",
+                                  checkable=True, checked=self.word_wrap)
+        zoom_in = self._act(m, "放大", self.zoom_in, "Ctrl+=")
+        zoom_in.setShortcuts([
+            QKeySequence("Ctrl+="),
+            QKeySequence(Qt.Key.Key_Plus | Qt.KeyboardModifier.ControlModifier),
+        ])
+        self._act(m, "缩小", self.zoom_out, "Ctrl+-")
+        self._act(m, "实际大小", self.zoom_reset, "Ctrl+Shift+0")
+        m.addSeparator()
+        self.act_focus = self._act(m, "专注模式", self.toggle_focus_mode,
+                                   "Ctrl+Shift+F", checkable=True)
         self.act_fullscreen = self._act(m, "全屏", self.toggle_fullscreen,
                                         "F11", checkable=True)
         self._act(m, "重置布局", self.reset_layout)
@@ -785,6 +1040,7 @@ class NibmarkWindow(QMainWindow):
         # ---- 帮助 ----
         m = mb.addMenu("帮助(&H)")
         self._act(m, "快捷键一览", self.show_shortcuts, "F1")
+        self._act(m, "打开日志目录", self.open_log_folder)
         self._act(m, "关于 Nibmark", self.show_about)
 
         # ---- 菜单栏右侧：布局开关 + 主题下拉 ----
@@ -817,6 +1073,65 @@ class NibmarkWindow(QMainWindow):
         ch.addWidget(self.theme_combo)
 
         mb.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+
+    def _build_toolbar(self):
+        """菜单栏下的格式工具条：按钮不抢焦点，点完能接着打字。"""
+        bar = QToolBar("格式", self)
+        bar.setObjectName("formatBar")
+        bar.setMovable(False)
+        bar.setFloatable(False)
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
+        self.format_bar = bar
+
+        def add(text, slot, tip, bold=False, italic=False, strike=False):
+            btn = QToolButton(bar)
+            btn.setObjectName("fmtBtn")
+            btn.setText(text)
+            btn.setToolTip(tip)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            font = btn.font()
+            font.setBold(bold)
+            font.setItalic(italic)
+            font.setStrikeOut(strike)
+            btn.setFont(font)
+            btn.clicked.connect(slot)
+            bar.addWidget(btn)
+            return btn
+
+        add("加粗", self.fmt_bold, "加粗（Ctrl+B）", bold=True)
+        add("斜体", self.fmt_italic, "斜体（Ctrl+I）", italic=True)
+        add("删除线", self.fmt_strike, "删除线（Ctrl+Shift+X）", strike=True)
+        bar.addSeparator()
+        add("代码", self.fmt_inline_code, "行内代码（Ctrl+E）")
+        add("代码块", self.fmt_code_block, "代码块（Ctrl+Shift+C）")
+        bar.addSeparator()
+        add("链接", self.fmt_link, "插入链接（Ctrl+K）")
+        add("图片", self.fmt_image, "插入图片（Ctrl+Shift+I）")
+        bar.addSeparator()
+        add("H1", self.fmt_h1, "标题 1（Ctrl+1）")
+        add("H2", self.fmt_h2, "标题 2（Ctrl+2）")
+        add("引用", self.fmt_quote, "引用（Ctrl+Shift+Q）")
+        add("列表", self.fmt_list, "无序列表（Ctrl+Shift+U）")
+        add("表格", self.fmt_table, "插入表格（Ctrl+Shift+T）")
+
+        bar.setVisible(self.format_bar_visible)
+
+    def toggle_format_bar(self, checked=None):
+        if checked is None:
+            checked = not getattr(self, "format_bar_visible", True)
+        self.format_bar_visible = bool(checked)
+        act = getattr(self, "act_toolbar", None)
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(self.format_bar_visible)
+            act.blockSignals(False)
+        self.format_bar.setVisible(self.format_bar_visible)
+        self.settings.setValue(KEY_TOOLBAR, self.format_bar_visible)
+        self.settings.sync()
+        self.statusBar().showMessage(
+            "格式工具条：" + ("显示" if self.format_bar_visible else "隐藏"), 1500)
 
     def _register_shortcuts(self):
         act = QAction(self)
@@ -852,17 +1167,55 @@ class NibmarkWindow(QMainWindow):
             btn.blockSignals(False)
 
     def toggle_outline(self):
+        if getattr(self, "focus_mode", False):
+            self._set_focus_mode(False)      # 专注态下点面板开关 = 退出专注
+            return
         self.sidebar.setVisible(self.sidebar.isHidden())
         self._refresh_view_actions()
 
     def toggle_preview(self):
+        if getattr(self, "focus_mode", False):
+            self._set_focus_mode(False)
+            return
         show = self.preview.isHidden()
         self.preview.setVisible(show)
         if show:
             self.render_now()
         self._refresh_view_actions()
 
+    def toggle_focus_mode(self, checked=None):
+        if checked is None:
+            checked = not self.focus_mode
+        self._set_focus_mode(bool(checked))
+
+    def _set_focus_mode(self, on):
+        """只留源码区并把版心居中；退出时还原进入前的面板状态。"""
+        if on and not self.focus_mode:
+            self._focus_prev = (not self.sidebar.isHidden(),
+                                not self.preview.isHidden())
+        self.focus_mode = on
+        if on:
+            self.sidebar.setVisible(False)
+            self.preview.setVisible(False)
+        else:
+            sidebar, preview = self._focus_prev or (True, True)
+            self.sidebar.setVisible(sidebar)
+            self.preview.setVisible(preview)
+            if preview:
+                self.render_now()
+        self.editor.set_centered(on)
+        self._refresh_view_actions()
+        act = getattr(self, "act_focus", None)
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(on)
+            act.blockSignals(False)
+        self.statusBar().showMessage(
+            "专注模式：Esc 退出" if on else "已退出专注模式", 2500)
+
     def reset_layout(self):
+        if getattr(self, "focus_mode", False):
+            self._set_focus_mode(False)
         self.sidebar.setVisible(True)
         self.preview.setVisible(True)
         self._refresh_view_actions()
@@ -902,33 +1255,60 @@ class NibmarkWindow(QMainWindow):
         box.exec()
 
     def show_about(self):
+        from PyQt6.QtCore import PYQT_VERSION_STR, QT_VERSION_STR
+
         QMessageBox.about(
             self, "关于 Nibmark",
             f"<b>Nibmark</b> {__version__}<br><br>"
-            f"本地 Markdown 编辑器。<br>"
-            f"主题 {len(self.all_themes())} 套 · Pygments 离线高亮 · KaTeX · Mermaid<br><br>"
+            f"本地 Markdown 编辑器，写作、预览、导出都不需要联网。<br><br>"
+            f"主题 {len(self.all_themes())} 套 · Pygments 离线高亮 · KaTeX · Mermaid<br>"
             f"资源：{'本地离线' if self.assets['offline'] else 'CDN'}<br>"
-            f"主题目录：{THEME_DIR}")
+            f"运行环境：Python {platform.python_version()} · "
+            f"PyQt {PYQT_VERSION_STR} / Qt {QT_VERSION_STR}<br>"
+            f"主题目录：{THEME_DIR}<br>"
+            f"数据目录：{user_data_dir()}<br>"
+            f"日志目录：{log_dir()}")
 
     # ------------------------------------------------------------ 设置
     def open_settings(self):
         dlg = SettingsDialog(self, mode=self.image_mode, folder=self.image_dir,
                              naming=self.image_naming,
-                             autosave=self.autosave_seconds)
+                             autosave=self.autosave_seconds,
+                             font_size=self.font_size, word_wrap=self.word_wrap,
+                             syntax_highlight=self.syntax_highlight,
+                             line_numbers=self.line_numbers)
         if not dlg.exec():
             return
         mode, folder, naming = dlg.image_settings()
         self.image_mode, self.image_dir, self.image_naming = mode, folder, naming
         self.autosave_seconds = dlg.autosave_seconds()
+        editor = dlg.editor_settings()
+        self.font_size = editor["font_size"]
+        self.word_wrap = editor["word_wrap"]
+        self.syntax_highlight = editor["syntax_highlight"]
+        self.line_numbers = editor["line_numbers"]
         self.settings.setValue(KEY_IMAGE_MODE, mode)
         self.settings.setValue(KEY_IMAGE_DIR, folder)
         self.settings.setValue(KEY_IMAGE_NAMING, naming)
         self.settings.setValue(KEY_AUTO_SAVE, self.autosave_seconds)
+        self.settings.setValue(KEY_FONT_SIZE, self.font_size)
+        self.settings.setValue(KEY_WORD_WRAP, self.word_wrap)
+        self.settings.setValue(KEY_SYNTAX_HL, self.syntax_highlight)
+        self.settings.setValue(KEY_LINE_NUMBERS, self.line_numbers)
         self.settings.sync()
         self._apply_autosave_interval()
+        self.apply_editor_options()
+        for attr, value in (("act_wrap", self.word_wrap),
+                            ("act_line_numbers", self.line_numbers)):
+            act = getattr(self, attr, None)
+            if act is not None:
+                act.blockSignals(True)
+                act.setChecked(value)
+                act.blockSignals(False)
         self.statusBar().showMessage(
             f"图片位置：{self.image_location_text()}"
-            f" · 自动保存：{self._autosave_text()}", 3500)
+            f" · 自动保存：{self._autosave_text()}"
+            f" · 字号：{self.font_size} pt", 3500)
 
     def image_location_text(self):
         if self.image_mode == "custom":
@@ -978,6 +1358,142 @@ class NibmarkWindow(QMainWindow):
         self._record_disk_state()
         self._watch_current_file()
         self.statusBar().showMessage("已自动保存", 1500)
+
+    # ------------------------------------------------------------ 编辑器视图
+    def _load_flag(self, key, default=True):
+        raw = self.settings.value(key, default)
+        if isinstance(raw, bool):
+            return raw
+        return str(raw).strip().lower() not in ("false", "0", "no", "off", "")
+
+    def _load_font_size(self):
+        try:
+            value = int(self.settings.value(KEY_FONT_SIZE, DEFAULT_FONT_SIZE))
+        except (TypeError, ValueError):
+            value = DEFAULT_FONT_SIZE
+        return max(FONT_SIZE_MIN, min(FONT_SIZE_MAX, value))
+
+    def _load_zoom(self):
+        try:
+            value = float(self.settings.value(KEY_ZOOM, 1.0))
+        except (TypeError, ValueError):
+            value = 1.0
+        return max(ZOOM_MIN, min(ZOOM_MAX, round(value, 2)))
+
+    def _scaled_font(self):
+        font = QFont("Consolas")
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setPointSizeF(max(6.0, min(40.0, self.font_size * self.zoom)))
+        return font
+
+    def _apply_editor_font(self):
+        font = self._scaled_font()
+        self.editor.setFont(font)
+        width = self.editor.fontMetrics().horizontalAdvance(" ")
+        self.editor.setTabStopDistance(max(8, width * 4))
+        self.editor.refresh_line_numbers()
+
+    def apply_zoom(self):
+        """缩放同时作用于源码字号与预览页，两个面板的视觉大小保持一致。"""
+        self._apply_editor_font()
+        try:
+            self.preview.setZoomFactor(self.zoom)
+        except Exception:
+            pass
+
+    def _set_zoom(self, value, announce=True):
+        value = max(ZOOM_MIN, min(ZOOM_MAX, round(float(value), 2)))
+        if value != self.zoom:
+            self.zoom = value
+            self.settings.setValue(KEY_ZOOM, value)
+            self.settings.sync()
+            self.apply_zoom()
+        if announce:
+            self.statusBar().showMessage(f"缩放 {int(round(value * 100))}%", 1500)
+
+    def zoom_in(self):
+        self._set_zoom(self.zoom + 0.1)
+
+    def zoom_out(self):
+        self._set_zoom(self.zoom - 0.1)
+
+    def zoom_reset(self):
+        self._set_zoom(1.0)
+
+    def toggle_line_numbers(self, checked=None):
+        if checked is None:
+            checked = not getattr(self, "line_numbers", True)
+        self.line_numbers = bool(checked)
+        act = getattr(self, "act_line_numbers", None)
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(self.line_numbers)
+            act.blockSignals(False)
+        self.settings.setValue(KEY_LINE_NUMBERS, self.line_numbers)
+        self.settings.sync()
+        self.editor.set_line_numbers_visible(self.line_numbers)
+        self._refresh_extra_selections()
+        self.statusBar().showMessage(
+            "行号与当前行：" + ("显示" if self.line_numbers else "隐藏"), 1500)
+
+    def toggle_word_wrap(self, checked=None):
+        if checked is None:
+            checked = not getattr(self, "word_wrap", True)
+        self.word_wrap = bool(checked)
+        act = getattr(self, "act_wrap", None)
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(self.word_wrap)
+            act.blockSignals(False)
+        self.settings.setValue(KEY_WORD_WRAP, self.word_wrap)
+        self.settings.sync()
+        self._apply_word_wrap()
+        self.statusBar().showMessage(
+            "自动换行：" + ("开启" if self.word_wrap else "关闭"), 1500)
+
+    def _apply_word_wrap(self):
+        self.editor.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.WidgetWidth if self.word_wrap
+            else QPlainTextEdit.LineWrapMode.NoWrap)
+
+    def apply_editor_options(self):
+        """设置确认后统一生效：字号、换行、语法高亮、行号。"""
+        self._apply_editor_font()
+        self._apply_word_wrap()
+        self.editor.set_line_numbers_visible(self.line_numbers)
+        self._refresh_extra_selections()
+        highlighter = getattr(self, "highlighter", None)
+        if highlighter is not None:
+            highlighter.set_theme(self.current_theme())
+            highlighter.set_enabled(self.syntax_highlight)
+
+    def _refresh_extra_selections(self):
+        """把"查找命中"和"当前行底色"合成一次设置，避免互相清掉。"""
+        sels = list(getattr(self, "_find_selections", []))
+        color = getattr(self, "_band_color", None)
+        if color is not None and color.alpha() and self.line_numbers:
+            band = QTextEdit.ExtraSelection()
+            band.format.setBackground(color)
+            band.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+            cursor = QTextCursor(self.editor.document())
+            cursor.clearSelection()
+            cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
+            band.cursor = cursor
+            sels.append(band)
+        self.editor.setExtraSelections(sels)
+
+    def _update_cursor_status(self):
+        label = getattr(self, "pos_label", None)
+        if label is None:
+            return
+        cur = self.editor.textCursor()
+        text = f"行 {cur.blockNumber() + 1}，列 {cur.positionInBlock() + 1}"
+        if cur.hasSelection():
+            sel = cur.selectedText().replace("\u2029", "\n")
+            chars = len(sel) - sum(sel.count(ch) for ch in " \t\r\n\u3000\f\v")
+            text += f" · 已选 {chars} 字"
+        label.setText(text)
+        self._refresh_extra_selections()
 
     # ------------------------------------------------------------ 主题
     def _theme_source_dirs(self):
@@ -1115,6 +1631,29 @@ class NibmarkWindow(QMainWindow):
         self._refresh_status(self.current_text())
         self.statusBar().showMessage(f"已切换主题：{self.current_theme()['label']}", 2000)
 
+    @staticmethod
+    def _apply_app_palette(theme):
+        """QSS 管不到的原生细节（勾选框的对勾、下拉箭头、数值框按钮）也跟着主题走。"""
+        app = QApplication.instance()
+        if app is None:
+            return
+        palette = QPalette()
+        role = QPalette.ColorRole
+        for key, name in (
+            (role.Window, "bg"), (role.WindowText, "fg"),
+            (role.Base, "bg"), (role.AlternateBase, "panel"),
+            (role.Text, "fg"), (role.Button, "panel"),
+            (role.ButtonText, "fg"), (role.Highlight, "accent"),
+            (role.HighlightedText, "bg"), (role.BrightText, "accent"),
+            (role.ToolTipBase, "panel"), (role.ToolTipText, "fg"),
+            (role.Link, "accent"), (role.Mid, "line"),
+            (role.Dark, "line"), (role.PlaceholderText, "sub"),
+        ):
+            palette.setColor(key, QColor(theme[name]))
+        for key in (role.WindowText, role.Text, role.ButtonText, role.PlaceholderText):
+            palette.setColor(QPalette.ColorGroup.Disabled, key, QColor(theme["sub"]))
+        app.setPalette(palette)
+
     def next_theme(self):
         keys = self.theme_keys()
         if not keys:
@@ -1126,14 +1665,27 @@ class NibmarkWindow(QMainWindow):
         self.set_theme(keys[(idx + 1) % len(keys)])
 
     def apply_theme(self):
-        self.setStyleSheet(build_qss(self.current_theme()))
+        theme = self.current_theme()
+        self.setStyleSheet(build_qss(theme))
+        self._apply_app_palette(theme)
+        highlighter = getattr(self, "highlighter", None)
+        if highlighter is not None:
+            highlighter.set_theme(theme)
+        editor = getattr(self, "editor", None)
+        if editor is not None:
+            editor.apply_gutter_theme(theme)
+            self._band_color = editor.line_band_color()
+            self._refresh_extra_selections()
 
     # ------------------------------------------------------------ 渲染
-    def on_text_changed(self):
+    def on_contents_change(self, position, chars_removed, chars_added):
+        """真实文本改动才标脏、才触发预览重排；纯格式刷新（高亮）直接忽略。"""
+        if not chars_removed and not chars_added:
+            return
         self._set_dirty(True)
         self.render_timer.start()
         if self.find_bar.isVisible() and self.find_edit.text():
-            self.highlight_matches()
+            QTimer.singleShot(0, self.highlight_matches)
 
     def current_text(self):
         return self.editor.toPlainText()
@@ -1315,11 +1867,18 @@ class NibmarkWindow(QMainWindow):
     def _refresh_status(self, text):
         chars = len(text) - sum(text.count(c) for c in " \t\r\n\u3000\f\v")
         words = len(re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", text))
-        name = Path(self.current_file).name if self.current_file else "未命名.md"
-        flag = "离线资源" if self.assets["offline"] else "CDN 资源"
-        pyg = "Pygments" if HAS_PYGMENTS else "无高亮"
+        minutes = max(1, round(chars / 400)) if chars else 0
         self.status_label.setText(
-            f"{name}    {chars} 字 · {words} 词    {pyg} · {flag} · 主题 {self.theme_name}")
+            f"{chars:,} 字 · 约 {minutes} 分钟" if chars else "0 字")
+        tech = [
+            f"{words} 词",
+            "Pygments" if HAS_PYGMENTS else "代码不高亮",
+            "离线资源" if self.assets["offline"] else "CDN 资源",
+        ]
+        self.status_label.setToolTip(" · ".join(tech))
+        theme = self.current_theme()
+        self.theme_label.setText(theme["label"])
+        self.theme_label.setToolTip(f"当前主题：{theme['label']}（视图 → 主题，Ctrl+Shift+]）")
 
     def _set_dirty(self, flag):
         if flag == self._dirty:
@@ -1500,7 +2059,8 @@ class NibmarkWindow(QMainWindow):
 
     def close_find(self):
         self.find_bar.setVisible(False)
-        self.editor.setExtraSelections([])
+        self._find_selections = []
+        self._refresh_extra_selections()
         self.editor.setFocus()
 
     def escape_action(self):
@@ -1508,6 +2068,8 @@ class NibmarkWindow(QMainWindow):
             self.close_find()
         elif self.isFullScreen():
             self.showNormal()
+        elif getattr(self, "focus_mode", False):
+            self._set_focus_mode(False)
         else:
             self.editor.setFocus()
 
@@ -1607,12 +2169,14 @@ class NibmarkWindow(QMainWindow):
     def highlight_matches(self):
         needle = self.find_edit.text()
         if not needle or not self.find_bar.isVisible():
-            self.editor.setExtraSelections([])
+            self._find_selections = []
+            self._refresh_extra_selections()
             self.find_count.setText("0/0")
             return
         rx = self._regex()
         if rx is None:
-            self.editor.setExtraSelections([])
+            self._find_selections = []
+            self._refresh_extra_selections()
             self.find_count.setText("0/0")
             return
 
@@ -1641,7 +2205,8 @@ class NibmarkWindow(QMainWindow):
                 sel.format = fmt
                 sel.cursor = QTextCursor(cur)
                 sels.append(sel)
-        self.editor.setExtraSelections(sels)
+        self._find_selections = sels
+        self._refresh_extra_selections()
 
         cpos = self.editor.textCursor().position()
         current = 0
@@ -1768,6 +2333,8 @@ class NibmarkWindow(QMainWindow):
         if not self._confirm_discard():
             event.ignore()
             return
+        clear_draft()          # 走到这里说明内容已保存或用户确认丢弃
+        self._save_session()
         self._save_view_state()
         event.accept()
 
@@ -1775,8 +2342,14 @@ class NibmarkWindow(QMainWindow):
         try:
             self.settings.setValue(KEY_UI_GEOMETRY, self.saveGeometry())
             self.settings.setValue(KEY_UI_SPLITTER, self.splitter.saveState())
-            self.settings.setValue(KEY_UI_SIDEBAR, self.sidebar.isVisible())
-            self.settings.setValue(KEY_UI_PREVIEW, self.preview.isVisible())
+            if getattr(self, "focus_mode", False):
+                # 专注模式是临时状态，别把"隐藏"写成用户的布局偏好
+                sidebar, preview = self._focus_prev or (True, True)
+            else:
+                sidebar, preview = self.sidebar.isVisible(), self.preview.isVisible()
+            self.settings.setValue(KEY_UI_SIDEBAR, sidebar)
+            self.settings.setValue(KEY_UI_PREVIEW, preview)
+            self.settings.setValue(KEY_TOOLBAR, self.format_bar_visible)
             self.settings.setValue(KEY_THEME, self.theme_name)
             self.settings.sync()
         except Exception:
@@ -1801,6 +2374,139 @@ class NibmarkWindow(QMainWindow):
             self.preview.setVisible(as_bool(KEY_UI_PREVIEW))
         except Exception:
             pass
+
+    # ------------------------------------------------------------ 会话与草稿
+    def _start_session(self):
+        """恢复上次打开的文件 / 文件夹；首次运行才把示例文档当欢迎页。"""
+        session = read_session(self.settings)
+        first_run = is_first_run(self.settings)
+        kind, target = choose_startup(session)
+        restored = False
+        if kind == "file":
+            restored = self.load_path(target, quiet=True)
+        if session.folder and Path(session.folder).is_dir():
+            self.load_folder(session.folder, reveal=False)
+        if restored:
+            self._restore_cursor(session.cursor, session.scroll)
+        elif first_run and self._restore_recent():
+            pass
+        elif first_run:
+            self.editor.setPlainText(SAMPLE_DOC)
+        else:
+            self.editor.clear()
+        mark_started(self.settings)
+        self._save_session()
+
+    def _restore_recent(self):
+        """从 1.0.0 升上来时没有会话记录，用最近打开的最后一个文件接上。"""
+        for path in self.recent_files:
+            if Path(path).is_file() and self.load_path(path, quiet=True):
+                return True
+        return False
+
+    def _save_session(self):
+        try:
+            write_session(self.settings, SessionState(
+                file=self.current_file,
+                folder=str(self.folder_root) if self.folder_root else None,
+                cursor=self.editor.textCursor().position(),
+                scroll=self.editor.verticalScrollBar().value()))
+        except Exception:
+            pass
+
+    def _restore_cursor(self, position, scroll):
+        doc = self.editor.document()
+        limit = max(0, doc.characterCount() - 1)
+        try:
+            pos = int(position or 0)
+        except (TypeError, ValueError):
+            pos = 0
+        cur = self.editor.textCursor()
+        cur.setPosition(max(0, min(pos, limit)))
+        self.editor.setTextCursor(cur)
+        try:
+            if scroll:
+                self.editor.verticalScrollBar().setValue(int(scroll))
+        except (TypeError, ValueError):
+            pass
+        self._update_cursor_status()
+
+    def _snapshot_draft(self):
+        """把未保存内容写成草稿；干净文档不动草稿，避免打断恢复提示。"""
+        if not getattr(self, "_dirty", False) or getattr(self, "_recovering", False):
+            return
+        text = self.current_text()
+        if not text.strip():
+            return
+        try:
+            save_draft(text, self.current_file,
+                       self.editor.textCursor().position())
+        except Exception:
+            pass
+
+    def _maybe_recover_draft(self):
+        """启动时提示恢复上次未保存的内容。"""
+        if getattr(self, "_skip_draft_prompt", False):
+            return
+        loaded = load_draft()
+        if not loaded:
+            return
+        text, meta = loaded
+        path = str(meta.get("path") or "")
+        disk_text = None
+        if path and Path(path).is_file():
+            try:
+                disk_text = read_text_file(path)
+            except Exception:
+                disk_text = None
+        if not should_offer_recovery(text, disk_text):
+            clear_draft()
+            return
+
+        name, when = draft_summary(meta)
+        self._recovering = True
+        try:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("恢复未保存的内容")
+            box.setText(f"上次退出前，「{name}」有未保存的内容（{when}）。")
+            box.setInformativeText("恢复后可以直接继续编辑；选择丢弃会删除这份草稿。")
+            restore_btn = box.addButton("恢复", QMessageBox.ButtonRole.AcceptRole)
+            discard_btn = box.addButton("丢弃", QMessageBox.ButtonRole.DestructiveRole)
+            box.setDefaultButton(restore_btn)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked is restore_btn:
+                self._apply_draft(text, meta)
+            elif clicked is discard_btn:
+                clear_draft()
+            # 其他情况（Esc / 直接关闭对话框）不动草稿，下次启动再问
+        finally:
+            self._recovering = False
+
+    def _apply_draft(self, text, meta):
+        path = str((meta or {}).get("path") or "")
+        self.current_file = str(Path(path).resolve()) if path and Path(path).is_file() else None
+        self.editor.setPlainText(text)
+        self._set_dirty(True)
+        self._update_title()
+        self._record_disk_state()
+        self._watch_current_file()
+        self._restore_cursor(draft_cursor(meta), 0)
+        if self.current_file:
+            self.reveal_in_tree(self.current_file)
+        self.render_now(force=True)
+        self.statusBar().showMessage("已恢复未保存的内容", 3000)
+
+    def open_startup_target(self, path):
+        """命令行 / 文件关联传进来的路径优先于会话恢复。"""
+        self._skip_draft_prompt = True
+        target = Path(path)
+        if target.is_file():
+            return self.load_path(str(target))
+        if target.is_dir():
+            self.load_folder(str(target))
+        return False
 
     # ------------------------------------------------------------ 最近打开与外部修改
     def _load_recent_files(self):
@@ -1920,6 +2626,7 @@ class NibmarkWindow(QMainWindow):
         self._update_title()
         self._record_disk_state()
         self._watch_current_file()
+        clear_draft()
         self.render_now()
         self.statusBar().showMessage("已同步磁盘上的外部修改", 3000)
 
@@ -1943,12 +2650,14 @@ class NibmarkWindow(QMainWindow):
     def new_file(self):
         if not self._confirm_discard():
             return
+        clear_draft()
         self.current_file = None
         self._record_disk_state()
         self._watch_current_file()
         self.editor.clear()
         self._set_dirty(False)
         self._update_title()
+        self._save_session()
         self.render_now(force=True)
 
     def _doc_drop_paths(self, mime):
@@ -1980,13 +2689,16 @@ class NibmarkWindow(QMainWindow):
             return
         super().dropEvent(event)
 
-    def load_path(self, path):
-        if getattr(self, "_dirty", False) and not self._confirm_discard():
+    def load_path(self, path, quiet=False):
+        if not quiet and getattr(self, "_dirty", False) and not self._confirm_discard():
             return False
         try:
             content = read_text_file(path)
         except Exception as e:
-            QMessageBox.critical(self, "打开失败", f"无法读取文件（编码或权限问题）：\n{e}")
+            if quiet:
+                self.statusBar().showMessage(f"无法恢复上次的文件：{e}", 5000)
+            else:
+                QMessageBox.critical(self, "打开失败", f"无法读取文件（编码或权限问题）：\n{e}")
             return False
         self.current_file = str(Path(path).resolve())
         self.editor.setPlainText(content)
@@ -1995,6 +2707,9 @@ class NibmarkWindow(QMainWindow):
         self._record_disk_state()
         self._watch_current_file()
         self._remember_recent(self.current_file)
+        if not quiet:
+            clear_draft()
+            self._save_session()
         self.reveal_in_tree(self.current_file)
         self.render_now(force=True)
         return True
@@ -2020,7 +2735,7 @@ class NibmarkWindow(QMainWindow):
             return
         self.load_folder(folder)
 
-    def load_folder(self, folder):
+    def load_folder(self, folder, reveal=True):
         root = Path(folder)
         if not root.is_dir():
             return
@@ -2029,9 +2744,14 @@ class NibmarkWindow(QMainWindow):
         self.file_tree.setRootIndex(self.fs_model.index(str(root)))
         for col in range(1, self.fs_model.columnCount()):
             self.file_tree.hideColumn(col)
-        self.sidebar.setVisible(True)
-        self.show_side_page(0)
+        if reveal:
+            self.sidebar.setVisible(True)
+            self.show_side_page(0)
+        else:
+            # 恢复会话时尊重上次的分栏显隐，只刷新文件页的空状态
+            self.show_side_page(self.side_stack.currentIndex())
         self._refresh_view_actions()
+        self._save_session()
         self.statusBar().showMessage(f"已打开文件夹 {root.name}", 2500)
 
     def reveal_in_tree(self, path):
@@ -2318,6 +3038,8 @@ class NibmarkWindow(QMainWindow):
         self._set_dirty(False)
         self._record_disk_state()
         self._watch_current_file()   # os.replace 会替换文件本体，重新挂上监听
+        clear_draft()
+        self._save_session()
         self.statusBar().showMessage(f"已保存 {Path(self.current_file).name}", 2500)
         self.render_now()          # 内容已是最新时预览自动跳过，不再整页重载
         return True
@@ -2348,6 +3070,8 @@ class NibmarkWindow(QMainWindow):
         self._record_disk_state()
         self._watch_current_file()
         self._remember_recent(self.current_file)
+        clear_draft()
+        self._save_session()
         self.reveal_in_tree(self.current_file)
         self.statusBar().showMessage(f"已保存 {Path(path).name}", 2500)
         self.render_now()
@@ -2427,17 +3151,23 @@ class NibmarkWindow(QMainWindow):
         self.statusBar().showMessage("已导出 HTML", 2500)
 
     # ------------------------------------------------------------ 主题目录
-    def open_theme_folder(self):
-        THEME_DIR.mkdir(parents=True, exist_ok=True)
+    def _open_folder_in_system(self, folder, title):
         try:
             if sys.platform.startswith("win"):
-                os.startfile(str(THEME_DIR))
+                os.startfile(str(folder))
             elif sys.platform == "darwin":
-                subprocess.Popen(["open", str(THEME_DIR)])
+                subprocess.Popen(["open", str(folder)])
             else:
-                subprocess.Popen(["xdg-open", str(THEME_DIR)])
+                subprocess.Popen(["xdg-open", str(folder)])
         except Exception as e:
-            QMessageBox.information(self, "主题目录", f"{THEME_DIR}\n\n{e}")
+            QMessageBox.information(self, title, f"{folder}\n\n{e}")
+
+    def open_theme_folder(self):
+        THEME_DIR.mkdir(parents=True, exist_ok=True)
+        self._open_folder_in_system(THEME_DIR, "主题目录")
+
+    def open_log_folder(self):
+        self._open_folder_in_system(log_dir(), "日志目录")
 
     def refresh_themes(self):
         before = set(self.custom_themes)

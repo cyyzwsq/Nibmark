@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""偏好设置对话框：目前只有「图片」一页。"""
+"""偏好设置对话框：编辑器排版 + 图片与自动保存两页。"""
 import os
 from pathlib import Path
 
@@ -18,9 +18,12 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
+    QWidget,
 )
 
+from .config import DEFAULT_FONT_SIZE, FONT_SIZE_MAX, FONT_SIZE_MIN
 from .images import (
     MODE_CUSTOM,
     MODE_DOC_ASSETS,
@@ -32,17 +35,87 @@ from .images import (
 
 
 class SettingsDialog(QDialog):
-    """返回值用 image_settings() 取。"""
+    """返回值用 image_settings() / editor_settings() / autosave_seconds() 取。"""
 
     def __init__(self, parent=None, mode=MODE_DOC_ASSETS, folder="",
-                 naming=NAMING_UUID, autosave=30):
+                 naming=NAMING_UUID, autosave=30,
+                 font_size=DEFAULT_FONT_SIZE, word_wrap=True, syntax_highlight=True,
+                 line_numbers=True):
         super().__init__(parent)
         self.setWindowTitle("设置")
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(560)
         self.setModal(True)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 14, 18, 12)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(10)
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(
+            self._build_editor_tab(font_size, word_wrap, syntax_highlight, line_numbers),
+            "编辑器")
+        self.tabs.addTab(
+            self._build_image_tab(mode, folder, naming, autosave), "图片与保存")
+        root.addWidget(self.tabs, 1)
+
+        box = QDialogButtonBox()
+        self.reset_btn = box.addButton("恢复默认", QDialogButtonBox.ButtonRole.ResetRole)
+        box.addButton("确定", QDialogButtonBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
+        self.reset_btn.clicked.connect(self._reset)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        root.addWidget(box)
+
+        self._sync_enabled()
+
+    # ---------------------------------------------------------------- 编辑器页
+    def _build_editor_tab(self, font_size, word_wrap, syntax_highlight, line_numbers):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(14, 14, 14, 12)
+        layout.setSpacing(8)
+
+        layout.addWidget(self._tip("这些选项只影响写的时候看着舒不舒服，不会改动 Markdown 内容。"))
+
+        size_row = QHBoxLayout()
+        size_row.setContentsMargins(0, 4, 0, 0)
+        size_row.addWidget(QLabel("字号"))
+        self.font_spin = QSpinBox()
+        self.font_spin.setRange(FONT_SIZE_MIN, FONT_SIZE_MAX)
+        self.font_spin.setSuffix(" pt")
+        try:
+            value = int(font_size)
+        except (TypeError, ValueError):
+            value = DEFAULT_FONT_SIZE
+        self.font_spin.setValue(max(FONT_SIZE_MIN, min(FONT_SIZE_MAX, value)))
+        size_row.addWidget(self.font_spin)
+        size_row.addWidget(self._tip("按 Ctrl+= 放大、Ctrl+- 缩小，Ctrl+Shift+0 复原"))
+        size_row.addStretch(1)
+        layout.addLayout(size_row)
+
+        self.wrap_check = QCheckBox("自动换行（Alt+Z）")
+        self.wrap_check.setChecked(bool(word_wrap))
+        layout.addWidget(self.wrap_check)
+
+        self.syntax_check = QCheckBox("Markdown 语法高亮")
+        self.syntax_check.setChecked(bool(syntax_highlight))
+        layout.addWidget(self.syntax_check)
+        layout.addWidget(self._tip("标题、引用、列表、代码块、行内代码、链接与公式会按当前主题上色。"))
+
+        self.lineno_check = QCheckBox("显示行号与当前行底色")
+        self.lineno_check.setChecked(bool(line_numbers))
+        layout.addWidget(self.lineno_check)
+        layout.addWidget(self._tip("行号栏随字号一起缩放；当前行用主题色的浅底色标出来。"))
+
+        layout.addStretch(1)
+        return page
+
+    # ---------------------------------------------------------------- 图片页
+    def _build_image_tab(self, mode, folder, naming, autosave):
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(14, 14, 14, 12)
         root.setSpacing(10)
 
         root.addWidget(self._tip("插入图片（粘贴截图、拖入文件、菜单插入）时，"
@@ -117,17 +190,7 @@ class SettingsDialog(QDialog):
         root.addLayout(save_row)
 
         root.addStretch(1)
-
-        box = QDialogButtonBox()
-        self.reset_btn = box.addButton("恢复默认", QDialogButtonBox.ButtonRole.ResetRole)
-        box.addButton("确定", QDialogButtonBox.ButtonRole.AcceptRole)
-        box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
-        self.reset_btn.clicked.connect(self._reset)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        root.addWidget(box)
-
-        self._sync_enabled()
+        return page
 
     # ---------------------------------------------------------------- 内部
     def _tip(self, text):
@@ -168,6 +231,10 @@ class SettingsDialog(QDialog):
         self.naming_combo.setCurrentIndex(0)
         self.autosave_check.setChecked(True)
         self.autosave_spin.setValue(30)
+        self.font_spin.setValue(DEFAULT_FONT_SIZE)
+        self.wrap_check.setChecked(True)
+        self.syntax_check.setChecked(True)
+        self.lineno_check.setChecked(True)
         self._sync_enabled()
 
     # ---------------------------------------------------------------- 结果
@@ -182,3 +249,11 @@ class SettingsDialog(QDialog):
             folder = os.path.expandvars(self.folder_edit.text().strip())
         naming = self.naming_combo.currentData() or NAMING_UUID
         return mode, folder, naming
+
+    def editor_settings(self):
+        return {
+            "font_size": self.font_spin.value(),
+            "word_wrap": self.wrap_check.isChecked(),
+            "syntax_highlight": self.syntax_check.isChecked(),
+            "line_numbers": self.lineno_check.isChecked(),
+        }

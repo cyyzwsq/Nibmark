@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Nibmark"
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 # QSettings 身份。
 SETTINGS_ORG = "Nibmark"
@@ -62,3 +62,15 @@ KEY_IMAGE_MODE = "images/mode"          # doc_assets | doc_folder | custom
 KEY_IMAGE_DIR = "images/dir"            # 自定义目录
 KEY_IMAGE_NAMING = "images/naming"      # uuid | time | original
 KEY_AUTO_SAVE = "editor/autosave"       # 定时自动保存（秒）：0 表示关闭
+KEY_FONT_SIZE = "editor/font_size"      # 编辑器基准字号（pt）
+KEY_WORD_WRAP = "editor/wrap"           # 自动换行
+KEY_SYNTAX_HL = "editor/syntax"         # Markdown 语法高亮
+KEY_LINE_NUMBERS = "editor/line_numbers"  # 行号栏 + 当前行底色
+KEY_TOOLBAR = "ui/toolbar"              # 格式工具条显隐
+KEY_ZOOM = "ui/zoom"                    # 视图缩放（0.7 ~ 2.0）
+
+DEFAULT_FONT_SIZE = 11
+FONT_SIZE_MIN = 9
+FONT_SIZE_MAX = 24
+ZOOM_MIN = 0.7
+ZOOM_MAX = 2.0

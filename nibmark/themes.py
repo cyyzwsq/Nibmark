@@ -121,65 +121,99 @@ def build_qss(t) -> str:
 
     /* ---- 菜单栏：仿 VS Code，一条细栏 ---- */
     QMenuBar{background:%(toolbar)s;color:%(fg)s;border-bottom:1px solid %(line)s;
-             padding:2px 4px;font-size:12px;}
-    QMenuBar::item{background:transparent;padding:4px 10px;border-radius:4px;}
+             padding:3px 6px;font-size:12px;}
+    QMenuBar::item{background:transparent;padding:5px 11px;border-radius:5px;}
     QMenuBar::item:selected{background:%(hover)s;}
     QMenuBar::item:pressed{background:%(hover)s;}
     QMenu{background:%(panel)s;color:%(fg)s;border:1px solid %(line)s;
-          border-radius:6px;padding:5px;font-size:12px;}
-    QMenu::item{padding:6px 28px 6px 22px;border-radius:4px;background:transparent;}
+          border-radius:8px;padding:6px;font-size:12px;}
+    QMenu::item{padding:7px 30px 7px 22px;border-radius:5px;background:transparent;}
     QMenu::item:selected{background:%(accent)s;color:%(bg)s;}
     QMenu::item:disabled{color:%(sub)s;}
-    QMenu::separator{height:1px;background:%(line)s;margin:5px 10px;}
+    QMenu::separator{height:1px;background:%(line)s;margin:6px 10px;}
     QMenu::indicator{width:0px;height:0px;}   /* 勾选状态用文字符号表示 */
     QMenu::right-arrow{width:0px;height:0px;}
     QMenu::scroller{background:%(panel)s;}
 
     /* ---- 菜单栏右侧的布局按钮与主题下拉 ---- */
-    QToolButton#cornerButton{color:%(sub)s;background:transparent;padding:3px 8px;
-                             border-radius:4px;font-size:12px;}
+    QToolButton#cornerButton{color:%(sub)s;background:transparent;padding:4px 10px;
+                             border:1px solid transparent;border-radius:6px;font-size:12px;}
     QToolButton#cornerButton:hover{background:%(hover)s;color:%(fg)s;}
-    QToolButton#cornerButton:checked{background:%(hover)s;color:%(accent)s;}
+    QToolButton#cornerButton:checked{background:%(hover)s;color:%(accent)s;
+                             border-color:%(line)s;font-weight:600;}
+
+    /* ---- 格式工具条 ---- */
+    QToolBar#formatBar{background:%(toolbar)s;border:none;
+              border-bottom:1px solid %(line)s;padding:4px 8px;spacing:2px;}
+    QToolBar#formatBar::separator{background:%(line)s;margin:4px 7px;}
+    QToolBar#formatBar::handle{background:transparent;}
+    QToolButton#fmtBtn{color:%(sub)s;background:transparent;border:1px solid transparent;
+              border-radius:5px;padding:4px 8px;font-size:12px;}
+    QToolButton#fmtBtn:hover{background:%(hover)s;color:%(fg)s;}
+    QToolButton#fmtBtn:pressed{background:%(accent)s;color:%(bg)s;}
 
     QComboBox{background:%(panel)s;color:%(fg)s;border:1px solid %(line)s;
-              border-radius:5px;padding:3px 8px;font-size:12px;min-width:118px;}
+              border-radius:6px;padding:4px 8px;font-size:12px;min-width:118px;}
     QComboBox:hover{border-color:%(accent)s;}
     QComboBox QAbstractItemView{background:%(panel)s;color:%(fg)s;border:1px solid %(line)s;
-              selection-background-color:%(accent)s;selection-color:%(bg)s;outline:none;}
+              border-radius:6px;padding:4px;outline:none;
+              selection-background-color:%(accent)s;selection-color:%(bg)s;}
 
     QFrame#findBar{background:%(panel)s;border-bottom:1px solid %(line)s;}
     QFrame#findBar QLabel{color:%(sub)s;font-size:12px;}
-    QLineEdit{background:%(bg)s;border:1px solid %(line)s;border-radius:5px;
-              padding:4px 8px;color:%(fg)s;selection-background-color:%(accent)s;
+    QLineEdit{background:%(bg)s;border:1px solid %(line)s;border-radius:6px;
+              padding:5px 9px;color:%(fg)s;selection-background-color:%(accent)s;
               selection-color:%(bg)s;}
     QLineEdit:focus{border-color:%(accent)s;}
-    QPushButton{background:%(panel)s;border:1px solid %(line)s;border-radius:5px;
-                padding:4px 10px;color:%(fg)s;font-size:12px;}
+    QPushButton{background:%(panel)s;border:1px solid %(line)s;border-radius:6px;
+                padding:5px 12px;color:%(fg)s;font-size:12px;}
     QPushButton:hover{background:%(hover)s;}
     QPushButton:pressed{background:%(accent)s;color:%(bg)s;}
-    QCheckBox{color:%(sub)s;font-size:12px;}
+    QPushButton#flatBtn{background:transparent;border:none;padding:4px 8px;
+                border-radius:5px;color:%(sub)s;}
+    QPushButton#flatBtn:hover{background:%(hover)s;color:%(fg)s;}
+    QPushButton#flatBtn:pressed{background:%(accent)s;color:%(bg)s;}
+    QCheckBox{color:%(sub)s;font-size:12px;spacing:6px;}
     QWidget#outlinePane{background:%(panel)s;}
-    QWidget#sideHead{background:%(panel)s;}
-    QToolButton#sideTab{color:%(sub)s;background:transparent;padding:3px 9px;
-             border-radius:4px;font-size:12px;}
+    QWidget#sideHead{background:%(panel)s;border-bottom:1px solid %(line)s;}
+    QToolButton#sideTab{color:%(sub)s;background:transparent;padding:4px 10px;
+             border-radius:5px;font-size:12px;}
     QToolButton#sideTab:hover{background:%(hover)s;color:%(fg)s;}
-    QToolButton#sideTab:checked{background:%(hover)s;color:%(accent)s;}
+    QToolButton#sideTab:checked{background:%(hover)s;color:%(accent)s;font-weight:600;}
     QTreeView#fileTree{background:%(panel)s;border:none;color:%(fg)s;
              outline:none;font-size:12px;}
-    QTreeView#fileTree::item{padding:3px 2px;border-radius:4px;}
+    QTreeView#fileTree::item{padding:4px 2px;border-radius:5px;}
     QTreeView#fileTree::item:hover{background:%(hover)s;}
     QTreeView#fileTree::item:selected{background:%(accent)s;color:%(bg)s;}
-    QLabel#paneTitle{color:%(sub)s;font-size:11px;letter-spacing:1px;padding:6px 4px 2px 8px;}
+    QLabel#paneTitle{color:%(sub)s;font-size:11px;letter-spacing:1px;padding:8px 4px 2px 8px;}
     QListWidget#outline{background:%(panel)s;border:none;color:%(fg)s;outline:none;}
-    QListWidget#outline::item{padding:4px 6px;border-radius:4px;margin:1px 4px;}
+    QListWidget#outline::item{padding:5px 8px;border-radius:5px;margin:1px 5px;}
     QListWidget#outline::item:hover{background:%(hover)s;}
     QListWidget#outline::item:selected{background:%(accent)s;color:%(bg)s;}
     QPlainTextEdit#editor{background:%(bg)s;color:%(fg)s;border:none;
               selection-background-color:%(accent)s;selection-color:%(bg)s;
-              padding:20px 18px;}
+              padding:22px 16px;}
     QStatusBar{background:%(panel)s;color:%(sub)s;border-top:1px solid %(line)s;}
-    QStatusBar QLabel{color:%(sub)s;font-size:12px;padding-right:8px;}
-    QSplitter::handle{background:%(line)s;}
+    QStatusBar::item{border:none;}
+    QStatusBar QLabel{color:%(sub)s;font-size:11px;padding:2px 10px;}
+    QLabel#statusPos{color:%(fg)s;}
+    QLabel#statusTheme{color:%(accent)s;font-weight:600;}
+    QSplitter::handle{background:%(bg)s;}
+    QSplitter::handle:horizontal{border-left:1px solid %(line)s;}
+    QSplitter::handle:vertical{border-top:1px solid %(line)s;}
+    QSplitter::handle:horizontal:hover{border-left-color:%(accent)s;}
+    QSplitter::handle:vertical:hover{border-top-color:%(accent)s;}
+
+    /* ---- 滚动条：细、圆角、悬停加深 ---- */
+    QScrollBar:vertical{background:transparent;width:10px;margin:0;border:none;}
+    QScrollBar::handle:vertical{background:%(line)s;border-radius:5px;min-height:40px;}
+    QScrollBar::handle:vertical:hover{background:%(sub)s;}
+    QScrollBar:horizontal{background:transparent;height:10px;margin:0;border:none;}
+    QScrollBar::handle:horizontal{background:%(line)s;border-radius:5px;min-width:40px;}
+    QScrollBar::handle:horizontal:hover{background:%(sub)s;}
+    QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;border:none;}
+    QScrollBar::add-page,QScrollBar::sub-page{background:transparent;}
+
     QDialog{background:%(bg)s;color:%(fg)s;}
     QDialog QLabel{color:%(fg)s;}
     QLabel#hintLabel{color:%(sub)s;font-size:11px;}
@@ -190,6 +224,18 @@ def build_qss(t) -> str:
     QRadioButton::indicator:checked{background:%(accent)s;border:3px solid %(bg)s;}
     QDialogButtonBox QPushButton{min-width:76px;}
     QScrollArea{border:none;background:%(bg)s;}
+
+    /* ---- 设置对话框的页签与数值输入 ---- */
+    QTabWidget::pane{border:1px solid %(line)s;border-radius:8px;top:-1px;background:%(bg)s;}
+    QTabBar::tab{background:transparent;color:%(sub)s;padding:7px 15px;margin-right:2px;
+              border-radius:6px;font-size:12px;}
+    QTabBar::tab:hover{background:%(hover)s;color:%(fg)s;}
+    QTabBar::tab:selected{background:%(hover)s;color:%(accent)s;font-weight:600;}
+    QSpinBox{background:%(bg)s;color:%(fg)s;border:1px solid %(line)s;border-radius:6px;
+              padding:4px 7px;font-size:12px;min-width:74px;}
+    QSpinBox:focus{border-color:%(accent)s;}
+    QToolTip{background:%(panel)s;color:%(fg)s;border:1px solid %(line)s;
+              padding:5px 9px;border-radius:4px;}
     """ % t
 
 
