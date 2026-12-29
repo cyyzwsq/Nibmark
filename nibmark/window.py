@@ -77,7 +77,13 @@ from .config import (
 )
 from .files import add_recent, read_text_file, write_text_file
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
-from .render import HAS_PYGMENTS, page_html, render_markdown, resolve_assets
+from .render import (
+    HAS_PYGMENTS,
+    page_html,
+    render_markdown,
+    resolve_assets,
+    standalone_page_html,
+)
 from .sample import SAMPLE_DOC
 from .settings_dialog import SettingsDialog
 from .themes import THEME_ORDER, THEMES, absolutize_css_urls, blended, build_qss, is_dark_color
@@ -433,7 +439,6 @@ class NibmarkWindow(QMainWindow):
         # ---- 左侧栏：文件树 / 大纲 两个页签 ----
         left = QWidget()
         self.sidebar = left
-        self.outline_panel = left          # 兼容旧名字
         left.setObjectName("outlinePane")
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
@@ -1103,9 +1108,10 @@ class NibmarkWindow(QMainWindow):
             return re.sub(r"^(\s*)(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)?", r"\1", line, count=1)
 
         def has_prefix(text):
+            body = text.lstrip()
             if numbered:
-                return re.match(r"^\s*\d+[.)]\s+", text) is not None
-            return text.startswith(prefix)
+                return re.match(r"^\d+[.)]\s+", body) is not None
+            return body.startswith(prefix)
 
         already = all(
             has_prefix(doc.findBlockByNumber(n).text()) for n in range(first_n, last_n + 1)
@@ -1117,7 +1123,13 @@ class NibmarkWindow(QMainWindow):
                 continue
             raw = blk.text()
             line = strip(raw)
-            new_text = line if already else (f"{i}. " if numbered else prefix) + line
+            if already:
+                new_text = line
+            else:
+                # 保留行首缩进，把前缀插在缩进之后，避免 "  a" 变成 "##   a"
+                indent = line[:len(line) - len(line.lstrip())]
+                body = line[len(indent):]
+                new_text = indent + (f"{i}. " if numbered else prefix) + body
             c = QTextCursor(doc)
             c.setPosition(blk.position(), QTextCursor.MoveMode.MoveAnchor)
             c.setPosition(blk.position() + len(raw), QTextCursor.MoveMode.KeepAnchor)
@@ -1145,8 +1157,10 @@ class NibmarkWindow(QMainWindow):
         cur = self._cursor()
         text = cur.selectedText().replace("\u2029", " ")
         cur.insertText(f"[{text or '链接文字'}](https://)")
-        for _ in range(9):
-            cur.movePosition(QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.KeepAnchor)
+        # 跳过右括号，再选中占位的 "https://"，右括号不入选区
+        cur.movePosition(QTextCursor.MoveOperation.Left)
+        cur.movePosition(QTextCursor.MoveOperation.Left,
+                         QTextCursor.MoveMode.KeepAnchor, len("https://"))
         self.editor.setTextCursor(cur)
 
     def fmt_image(self):
@@ -1226,9 +1240,6 @@ class NibmarkWindow(QMainWindow):
         self.find_bar.setVisible(False)
         self.editor.setExtraSelections([])
         self.editor.setFocus()
-
-    def toggle_find(self):
-        self.close_find() if self.find_bar.isVisible() else self.open_find()
 
     def escape_action(self):
         self.close_find() if self.find_bar.isVisible() else self.editor.setFocus()
@@ -1524,6 +1535,7 @@ class NibmarkWindow(QMainWindow):
                                     f"找不到文件（可能已移动或删除）：\n{path}")
             self.recent_files = [p for p in self.recent_files if p != path]
             self.settings.setValue(KEY_RECENT_FILES, self.recent_files)
+            self.settings.sync()
             self._rebuild_recent_menu()
             return
         self.load_path(path)
@@ -1734,6 +1746,11 @@ class NibmarkWindow(QMainWindow):
             return False
         if not path.lower().endswith((".md", ".markdown")):
             path += ".md"
+        target = str(Path(path).resolve())
+        # 另存为到当前文件本身时，等同保存，同样要过外部修改的 mtime 二次确认
+        if self.current_file and target == self.current_file:
+            if not self._confirm_overwrite_external(target):
+                return False
         try:
             write_text_file(path, self.current_text())
         except Exception as e:
@@ -1805,11 +1822,16 @@ class NibmarkWindow(QMainWindow):
 
     def export_html(self):
         body, _ = render_markdown(self.current_text())
-        doc = page_html(body, self.current_theme(), self.assets,
-                        self.highlight_css_for(self.theme_name))
         path, _ = QFileDialog.getSaveFileName(self, "导出 HTML", "output.html", "HTML (*.html)")
         if not path:
             return
+        theme = self.current_theme()
+        extra = self.highlight_css_for(self.theme_name)
+        try:
+            doc = standalone_page_html(body, theme, extra)
+        except OSError:
+            # libs/ 不完整时退回带 CDN 引用的版本，至少不会导出失败
+            doc = page_html(body, theme, self.assets, extra)
         try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(doc)

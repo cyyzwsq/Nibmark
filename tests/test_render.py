@@ -1,6 +1,13 @@
 import unittest
 
-from nibmark.render import _code_html, render_markdown, sanitize_html
+from nibmark.render import (
+    _code_html,
+    inline_katex_css,
+    render_markdown,
+    sanitize_html,
+    standalone_page_html,
+)
+from nibmark.themes import THEMES
 
 
 class RenderSafetyTests(unittest.TestCase):
@@ -150,6 +157,34 @@ class RegressionPipelineTests(unittest.TestCase):
         hits_before = _code_html.cache_info().hits
         render_markdown(src + "\n\n改了别的段落")
         self.assertGreater(_code_html.cache_info().hits, hits_before)
+
+
+class StandaloneExportTests(unittest.TestCase):
+    def test_export_inlines_scripts_styles_and_fonts(self):
+        body, _ = render_markdown("# 标题\n\n$a^2$\n\n```mermaid\ngraph TD; A-->B;\n```\n")
+        doc = standalone_page_html(body, THEMES["default"])
+        self.assertNotIn("file://", doc)
+        self.assertNotIn("fonts/", doc)
+        self.assertNotIn('src="http', doc)
+        self.assertIn("data:font/woff2;base64,", doc)
+        self.assertEqual(doc.count("<script>"), 3)
+        self.assertIn('class="math-inline"', doc)
+
+    def test_export_escapes_closing_script_sequence(self):
+        body, _ = render_markdown("正文")
+        doc = standalone_page_html(body, THEMES["default"])
+        self.assertEqual(doc.count("</script>"), 3)
+
+    def test_missing_font_format_is_dropped_not_left_dangling(self):
+        css = ('@font-face{src:url(fonts/A.woff2) format("woff2"),'
+               'url(fonts/A.woff) format("woff")}')
+        out = inline_katex_css(css, __import__("pathlib").Path("no-such-dir"))
+        self.assertNotIn("fonts/", out)
+
+    def test_missing_offline_libs_raises_for_caller_fallback(self):
+        body, _ = render_markdown("正文")
+        with self.assertRaises(OSError):
+            standalone_page_html(body, THEMES["default"], libs_dir="no-such-dir")
 
 
 if __name__ == "__main__":

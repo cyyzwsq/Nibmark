@@ -4,11 +4,14 @@
 围栏代码块与公式先抽成占位符，交给 markdown 库处理正文，
 再还原成真实标签，避免下划线和星号被当成强调吃掉。
 """
+import base64
 import functools
 import html
+import mimetypes
 import re
 import uuid
 from html.parser import HTMLParser
+from pathlib import Path
 
 import markdown
 
@@ -479,3 +482,86 @@ def page_html(body, theme, assets, highlight_extra=""):
         "body": body,
         "init_js": _INIT_JS % {"dark": "true" if theme["dark"] else "false"},
     }
+
+
+# =====================================================================
+# 五、导出为真正的单文件 HTML（样式、脚本、字体全部内联）
+# =====================================================================
+
+_FONT_URL_RE = re.compile(
+    r"url\(\s*(['\"]?)(fonts/[^'\"\)]+?)\1\s*\)(?:\s*format\([^)]*\))?", re.I)
+_SRC_LIST_RE = re.compile(r"(src\s*:\s*)([^;}]+)")
+
+_FONT_MIME = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf",
+              ".otf": "font/otf", ".eot": "application/vnd.ms-fontobject"}
+
+
+def _data_uri(path: Path) -> str:
+    mime = _FONT_MIME.get(path.suffix.lower()) or mimetypes.guess_type(str(path))[0]
+    if not mime:
+        mime = "application/octet-stream"
+    return "data:%s;base64,%s" % (
+        mime, base64.b64encode(path.read_bytes()).decode("ascii"))
+
+
+def inline_katex_css(css_text, libs_dir):
+    """把 KaTeX 样式里的 fonts/ 引用换成 data URI，脱离 libs 目录也能渲染公式。
+
+    只有 woff2 字体会内置，样式里指向缺失格式（woff/ttf）的 url 连同 format 一起删掉，
+    避免导出文件里留下悬空相对引用。
+    """
+    base = Path(libs_dir)
+
+    def repl(m):
+        p = base / m.group(2)
+        if not p.is_file():
+            return ""
+        return 'url("%s")' % _data_uri(p)
+
+    css = _FONT_URL_RE.sub(repl, css_text)
+
+    def clean_src(m):
+        items = [x.strip() for x in m.group(2).split(",")]
+        items = [x for x in items if x]
+        return m.group(1) + ", ".join(items)
+
+    return _SRC_LIST_RE.sub(clean_src, css)
+
+
+def _inline_safe(text, tag):
+    """脚本/样式标签内不能出现自身的闭合串，转义后再内联。"""
+    return re.sub(r"</(%s)" % tag, r"<\\/\1", text, flags=re.I)
+
+
+def standalone_page_html(body, theme, highlight_extra="", libs_dir=None):
+    """生成不依赖任何外部文件与网络的 HTML，供导出使用。
+
+    libs/ 缺少离线脚本时抛 OSError，由调用方决定是否退回 CDN 版本。
+    """
+    libs = Path(libs_dir) if libs_dir else RES_DIR / "libs"
+    katex_css = libs / "katex.min.css"
+    katex_js = libs / "katex.min.js"
+    mermaid_js = libs / "mermaid.min.js"
+    missing = [p.name for p in (katex_css, katex_js, mermaid_js) if not p.is_file()]
+    if missing:
+        raise FileNotFoundError("缺少离线资源：" + ", ".join(missing))
+
+    def read(p):
+        return p.read_text(encoding="utf-8", errors="replace")
+
+    css = (theme_css(theme, highlight_extra) + "\n/* katex */\n"
+           + inline_katex_css(read(katex_css), libs))
+    init_js = _INIT_JS % {"dark": "true" if theme["dark"] else "false"}
+    return "".join([
+        '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<style>',
+        _inline_safe(css, "style"),
+        "</style>\n</head>\n<body><article>\n",
+        body,
+        "\n</article>\n<script>",
+        _inline_safe(read(katex_js), "script"),
+        "</script>\n<script>",
+        _inline_safe(read(mermaid_js), "script"),
+        "</script>\n<script>",
+        _inline_safe(init_js, "script"),
+        "</script>\n</body>\n</html>\n",
+    ])

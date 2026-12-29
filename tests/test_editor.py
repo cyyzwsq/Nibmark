@@ -129,6 +129,27 @@ class EditorBehaviorTests(unittest.TestCase):
         self.stub.fmt_paragraph()
         self.assertEqual(self.e.toPlainText(), "a\nb\n普通")
 
+    def test_prefix_goes_after_leading_indent(self):
+        self.e.setPlainText("  a\n    b")
+        self.e.selectAll()
+        self.stub.fmt_h2()
+        self.assertEqual(self.e.toPlainText(), "  ## a\n    ## b")
+        self.e.selectAll()
+        self.stub.fmt_h2()
+        self.assertEqual(self.e.toPlainText(), "  a\n    b")
+
+    def test_ordered_list_prefix_keeps_indent(self):
+        self.e.setPlainText("  a\n  b")
+        self.e.selectAll()
+        self.stub.fmt_ordered_list()
+        self.assertEqual(self.e.toPlainText(), "  1. a\n  2. b")
+
+    def test_fmt_link_selects_only_url_placeholder(self):
+        stub = types.SimpleNamespace(editor=self.e, _cursor=self.e.textCursor)
+        NibmarkWindow.fmt_link(stub)
+        self.assertEqual(self.e.toPlainText(), "[链接文字](https://)")
+        self.assertEqual(self.e.textCursor().selectedText(), "https://")
+
 
 class ReplaceLogicTests(unittest.TestCase):
     @classmethod
