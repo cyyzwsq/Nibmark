@@ -69,6 +69,8 @@ from PyQt6.QtWidgets import (
     QToolBar,
     QToolButton,
     QTreeView,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -135,6 +137,7 @@ from .render import (
     standalone_page_html,
 )
 from .sample import SAMPLE_DOC
+from .search import excerpt, relative_label, search_folder
 from .session import (
     SessionState,
     choose_startup,
@@ -180,7 +183,8 @@ SHORTCUT_HELP = [
     ]),
     ("视图", [
         ("侧边栏（文件树 / 大纲）", "Ctrl+Shift+1"), ("显示预览", "Ctrl+Shift+2"),
-        ("专注模式", "Ctrl+Shift+F"),
+        ("在文件夹中搜索", "Ctrl+Shift+F"),
+        ("专注模式", "F8"),
         ("放大 / 缩小", "Ctrl+= / Ctrl+-"), ("实际大小", "Ctrl+Shift+0"),
         ("自动换行", "Alt+Z"),
         ("下一套主题", "Ctrl+Shift+]"),
@@ -591,6 +595,167 @@ class _PreviewPage(QWebEnginePage):
         return False
 
 
+class _SearchPanel(QWidget):
+    """侧栏第三页：在打开的文件夹里全文搜索，点结果跳到对应行。"""
+
+    DEBOUNCE_MS = 320
+
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self._owner = owner
+        self._result = None
+
+        box = QVBoxLayout(self)
+        box.setContentsMargins(8, 8, 8, 6)
+        box.setSpacing(6)
+
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("在文件夹中搜索…")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.returnPressed.connect(self.run_search)
+        self.edit.textChanged.connect(self._on_text_changed)
+        box.addWidget(self.edit)
+
+        opts = QHBoxLayout()
+        opts.setSpacing(4)
+
+        def opt(text, tip):
+            b = QToolButton()
+            b.setObjectName("searchOpt")
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setMinimumWidth(34)
+            b.toggled.connect(self._on_option_changed)
+            opts.addWidget(b)
+            return b
+
+        self.case_box = opt("Aa", "区分大小写")
+        self.whole_box = opt("全词", "全词匹配（只对英文单词生效，中文按原文匹配）")
+        self.regex_box = opt("正则", "按正则表达式匹配，替换请用 Ctrl+H")
+        self.regex_box.toggled.connect(
+            lambda on: self.whole_box.setEnabled(not on))
+        opts.addStretch(1)
+        box.addLayout(opts)
+
+        self.hint = QLabel("输入关键词，回车搜索整个文件夹")
+        self.hint.setObjectName("searchHint")
+        self.hint.setWordWrap(True)
+        box.addWidget(self.hint)
+
+        self.tree = QTreeWidget()
+        self.tree.setObjectName("searchTree")
+        self.tree.setHeaderHidden(True)
+        self.tree.setFrameShape(QFrame.Shape.NoFrame)
+        self.tree.setIndentation(12)
+        self.tree.setUniformRowHeights(True)
+        self.tree.itemClicked.connect(self._on_item_clicked)
+        self.tree.itemActivated.connect(self._on_item_clicked)
+        box.addWidget(self.tree, 1)
+
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(self.DEBOUNCE_MS)
+        self.timer.timeout.connect(self.run_search)
+
+    # ------------------------------------------------------------ 触发
+    def _on_text_changed(self, _text):
+        self.timer.start()
+
+    def _on_option_changed(self, _state):
+        if self.edit.text().strip():
+            self.timer.start()
+
+    def focus_input(self):
+        self.edit.setFocus()
+        self.edit.selectAll()
+
+    def on_folder_changed(self):
+        """切文件夹后旧结果全部作废，别让人点进别的目录。"""
+        self.timer.stop()
+        self.tree.clear()
+        self._result = None
+        root = getattr(self._owner, "folder_root", None)
+        if root:
+            self.hint.setText(f"在「{root.name}」里搜索")
+        else:
+            self.hint.setText("先打开一个文件夹，再搜索")
+
+    def _query(self):
+        return self.edit.text().strip()
+
+    def run_search(self):
+        self.timer.stop()
+        query = self._query()
+        self.tree.clear()
+        self._result = None
+        if not query:
+            self.on_folder_changed()
+            return
+        root = getattr(self._owner, "folder_root", None)
+        if not root:
+            self.hint.setText("先打开一个文件夹（文件 → 打开文件夹…），再搜索")
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
+        try:
+            res = search_folder(root, query, self.case_box.isChecked(),
+                                self.whole_box.isChecked(), self.regex_box.isChecked())
+        except ValueError as e:                 # 正则写错等，直接说人话
+            self.hint.setText(str(e))
+            return
+        except Exception as e:
+            self.hint.setText(f"搜索失败：{e}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._result = res
+        self._fill(res, root)
+
+    # ------------------------------------------------------------ 结果
+    def _fill(self, res, root):
+        scanned = res.files_scanned
+        if not res.hits:
+            self.hint.setText(f"没有找到「{self._query()}」（已扫描 {scanned} 个文件）")
+            return
+        files = len({h.path for h in res.hits})
+        summary = f"{len(res.hits)} 处命中 · {files} 个文件"
+        if res.truncated:
+            summary += " · 结果已截断"
+        if res.files_skipped:
+            summary += f" · 跳过 {res.files_skipped} 个非文本文件"
+        self.hint.setText(summary)
+
+        groups = {}
+        for hit in res.hits:
+            groups.setdefault(hit.path, []).append(hit)
+
+        for path, hits in groups.items():
+            head = QTreeWidgetItem([f"{relative_label(path, root)}  ·  {len(hits)}"])
+            head.setToolTip(0, path)
+            font = head.font(0)
+            font.setBold(True)
+            head.setFont(0, font)
+            head.setData(0, Qt.ItemDataRole.UserRole, None)
+            self.tree.addTopLevelItem(head)
+            head.setExpanded(True)          # 插入之后再展开，否则会被收起
+            for hit in hits:
+                child = QTreeWidgetItem([f"{hit.line}:{hit.column}  " + excerpt(hit)])
+                child.setToolTip(0, hit.text.strip())
+                child.setData(0, Qt.ItemDataRole.UserRole,
+                              (hit.path, hit.line, hit.column, hit.end - hit.start))
+                head.addChild(child)
+
+    def _on_item_clicked(self, item, _column=0):
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if not data:
+            item.setExpanded(not item.isExpanded())
+            return
+        path, line, column, length = data
+        self._owner.open_search_hit(path, line, column, length)
+
+
 class NibmarkWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -796,7 +961,7 @@ class NibmarkWindow(QMainWindow):
         fb.addStretch(1)
         fb.addWidget(mk("✕", self.close_find, "关闭（Esc）"))
 
-        # ---- 左侧栏：文件树 / 大纲 两个页签 ----
+        # ---- 左侧栏：文件树 / 大纲 / 搜索 三个页签 ----
         left = QWidget()
         self.sidebar = left
         left.setObjectName("outlinePane")
@@ -817,7 +982,13 @@ class NibmarkWindow(QMainWindow):
         self.page_outline_btn.setObjectName("sideTab")
         self.page_outline_btn.setText("大纲")
         self.page_outline_btn.setToolTip("文档大纲")
-        for i, b in enumerate((self.page_files_btn, self.page_outline_btn)):
+        self.page_search_btn = QToolButton()
+        self.page_search_btn.setObjectName("sideTab")
+        self.page_search_btn.setText("搜索")
+        self.page_search_btn.setToolTip("在文件夹中搜索（Ctrl+Shift+F）")
+        self._side_buttons = [self.page_files_btn, self.page_outline_btn,
+                              self.page_search_btn]
+        for i, b in enumerate(self._side_buttons):
             b.setCheckable(True)
             b.setAutoExclusive(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -865,8 +1036,12 @@ class NibmarkWindow(QMainWindow):
         self.outline.setFrameShape(QFrame.Shape.NoFrame)
         self.outline.itemClicked.connect(self.on_outline_click)
 
+        # 页 2：文件夹全文搜索
+        self.search_panel = _SearchPanel(self)
+
         self.side_stack.addWidget(files_page)
         self.side_stack.addWidget(self.outline)
+        self.side_stack.addWidget(self.search_panel)
         lv.addWidget(self.side_stack, 1)
 
         self.show_side_page(1)             # 默认显示大纲
@@ -978,6 +1153,8 @@ class NibmarkWindow(QMainWindow):
         act.setShortcuts([QKeySequence("F3"), QKeySequence("Ctrl+G")])
         act = self._act(m, "查找上一个", self.find_prev, "Shift+F3")
         act.setShortcuts([QKeySequence("Shift+F3"), QKeySequence("Ctrl+Shift+G")])
+        m.addSeparator()
+        self._act(m, "在文件夹中搜索", self.open_search, "Ctrl+Shift+F")
 
         # ---- 格式 ----
         m = mb.addMenu("格式(&O)")
@@ -1032,7 +1209,7 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "实际大小", self.zoom_reset, "Ctrl+Shift+0")
         m.addSeparator()
         self.act_focus = self._act(m, "专注模式", self.toggle_focus_mode,
-                                   "Ctrl+Shift+F", checkable=True)
+                                   "F8", checkable=True)
         self.act_fullscreen = self._act(m, "全屏", self.toggle_fullscreen,
                                         "F11", checkable=True)
         self._act(m, "重置布局", self.reset_layout)
@@ -1142,14 +1319,67 @@ class NibmarkWindow(QMainWindow):
 
     # ------------------------------------------------------------ 面板与布局
     def show_side_page(self, index):
-        """0 = 文件树，1 = 大纲"""
+        """0 = 文件树，1 = 大纲，2 = 搜索"""
         self.side_stack.setCurrentIndex(index)
-        self.page_files_btn.setChecked(index == 0)
-        self.page_outline_btn.setChecked(index == 1)
+        for i, btn in enumerate(self._side_buttons):
+            btn.blockSignals(True)
+            btn.setChecked(i == index)
+            btn.blockSignals(False)
         if index == 0:
             has_root = getattr(self, "folder_root", None) is not None
             self.file_tree.setVisible(has_root)
             self.empty_hint.setVisible(not has_root)
+
+    def open_search(self):
+        """侧栏搜索页 + 焦点进输入框；专注模式下先退出专注。"""
+        if getattr(self, "focus_mode", False):
+            self._set_focus_mode(False)
+        self.sidebar.setVisible(True)
+        self.show_side_page(2)
+        # 侧栏太窄时结果只剩省略号，顺手放宽（分栏比例照旧可拖）
+        if self.sidebar.width() < 260:
+            sizes = self.splitter.sizes()
+            if len(sizes) == 3:
+                extra = 280 - sizes[0]
+                sizes[0] = 280
+                sizes[1] = max(360, sizes[1] - extra)
+                self.splitter.setSizes(sizes)
+        self._refresh_view_actions()
+        # 有选中文字就带过来搜，省一次粘贴
+        if not self.search_panel.edit.text():
+            cur = self._cursor()
+            if cur.hasSelection():
+                sel = cur.selectedText().replace("\u2029", "\n").strip()
+                if sel and "\n" not in sel and len(sel) <= 120:
+                    self.search_panel.edit.setText(sel)
+        self.search_panel.focus_input()
+
+    def open_search_hit(self, path, line, column, length=0):
+        """从搜索结果跳到源码：必要时先打开文件，再选中命中并处中滚动。"""
+        target = Path(path)
+        if not target.is_file():
+            QMessageBox.information(self, "文件不存在",
+                                    f"找不到文件（可能已移动或删除）：\n{path}")
+            self.search_panel.run_search()
+            return
+        if str(target.resolve()) != (self.current_file or ""):
+            if not self.load_path(str(target)):
+                return
+        doc = self.editor.document()
+        block = doc.findBlockByNumber(max(0, line - 1))
+        if not block.isValid():
+            return
+        line_len = len(block.text())
+        start = block.position() + max(0, min(column - 1, line_len))
+        end = min(start + max(0, length), block.position() + line_len)
+        cur = QTextCursor(doc)
+        cur.setPosition(start)
+        if end > start:
+            cur.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        self.editor.setTextCursor(cur)
+        self.editor.centerCursor()
+        self.editor.setFocus()
+        self.statusBar().showMessage(f"{target.name} · 第 {line} 行", 2500)
 
     def _refresh_view_actions(self):
         pairs = (
@@ -2752,6 +2982,8 @@ class NibmarkWindow(QMainWindow):
             self.show_side_page(self.side_stack.currentIndex())
         self._refresh_view_actions()
         self._save_session()
+        if hasattr(self, "search_panel"):
+            self.search_panel.on_folder_changed()
         self.statusBar().showMessage(f"已打开文件夹 {root.name}", 2500)
 
     def reveal_in_tree(self, path):

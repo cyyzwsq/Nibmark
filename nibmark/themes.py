@@ -190,6 +190,19 @@ def build_qss(t) -> str:
     QListWidget#outline::item{padding:5px 8px;border-radius:5px;margin:1px 5px;}
     QListWidget#outline::item:hover{background:%(hover)s;}
     QListWidget#outline::item:selected{background:%(accent)s;color:%(bg)s;}
+    QTreeWidget#searchTree{background:%(panel)s;border:none;color:%(sub)s;
+             outline:none;font-size:12px;}
+    QTreeWidget#searchTree::item{padding:4px 2px;border-radius:5px;}
+    QTreeWidget#searchTree::item:hover{background:%(hover)s;}
+    QTreeWidget#searchTree::item:selected{background:%(accent)s;color:%(bg)s;}
+    QLabel#searchHint{color:%(sub)s;font-size:11px;padding:2px 4px 4px 2px;}
+    QToolButton#searchOpt{color:%(sub)s;background:%(bg)s;
+             border:1px solid %(line)s;border-radius:5px;padding:2px 7px;
+             font-size:11px;}
+    QToolButton#searchOpt:hover{border-color:%(sub)s;color:%(fg)s;}
+    QToolButton#searchOpt:checked{background:%(hover)s;color:%(accent)s;
+             border-color:%(accent)s;font-weight:600;}
+    QToolButton#searchOpt:disabled{color:%(line)s;background:transparent;}
     QPlainTextEdit#editor{background:%(bg)s;color:%(fg)s;border:none;
               selection-background-color:%(accent)s;selection-color:%(bg)s;
               padding:22px 16px;}
