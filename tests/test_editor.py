@@ -13,6 +13,7 @@ from PyQt6.QtCore import (  # noqa: E402
     QEvent,
     QFileSystemWatcher,  # noqa: E402
     Qt,
+    QTimer,
 )
 from PyQt6.QtGui import QKeyEvent, QTextCursor  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QLineEdit  # noqa: E402
@@ -293,6 +294,134 @@ class PreviewLinkRoutingTests(unittest.TestCase):
         self.assertEqual(classify_preview_link("about", False, False, False, ""), ("allow", ""))
         self.assertEqual(
             classify_preview_link("javascript", False, False, True, ""), ("block", ""))
+
+
+class FindRegexTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_plain_search_matches_case_insensitively(self):
+        from nibmark.window import build_find_regex
+        rx = build_find_regex("hello", case_sensitive=False)
+        self.assertTrue(rx.match("say HELLO").hasMatch())
+
+    def test_whole_word_respects_boundaries(self):
+        from nibmark.window import build_find_regex
+        rx = build_find_regex("cat", whole_word=True)
+        self.assertTrue(rx.match("a cat here").hasMatch())
+        self.assertFalse(rx.match("category").hasMatch())
+
+    def test_invalid_regex_returns_none(self):
+        from nibmark.window import build_find_regex
+        self.assertIsNone(build_find_regex("(unclosed", use_regex=True))
+        self.assertIsNone(build_find_regex(""))
+
+    def test_expand_replacement_handles_groups_and_out_of_range(self):
+        from nibmark.window import expand_replacement
+        groups = ["full", "A", "B"]
+        self.assertEqual(expand_replacement(r"\2-\1", groups), "B-A")
+        self.assertEqual(expand_replacement(r"\9", groups), r"\9")
+
+    def test_replacement_for_only_expands_in_regex_mode(self):
+        from nibmark.window import build_find_regex, replacement_for
+        rx = build_find_regex(r"(\w+)-(\w+)", use_regex=True)
+        self.assertEqual(replacement_for(rx, "foo-bar", r"\2_\1", True), "bar_foo")
+        self.assertEqual(replacement_for(rx, "foo-bar", r"\2_\1", False), r"\2_\1")
+
+    def test_selection_is_full_match(self):
+        from nibmark.window import build_find_regex, selection_is_full_match
+        e = _Editor(None)
+        e.setPlainText("foo bar")
+        rx = build_find_regex("foo")
+        cur = e.textCursor()
+        cur.setPosition(0)
+        cur.setPosition(3, QTextCursor.MoveMode.KeepAnchor)
+        self.assertTrue(selection_is_full_match(cur, rx))
+        cur.setPosition(4, QTextCursor.MoveMode.KeepAnchor)
+        self.assertFalse(selection_is_full_match(cur, rx))
+
+
+class AutosaveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _make_window(self):
+        """只造自动保存需要的字段，不启动 WebEngine 主窗口。"""
+        settings = types.SimpleNamespace(value=lambda k, d=None: d)
+        w = types.SimpleNamespace(_dirty=True, settings=settings,
+                                  _autosave_timer=QTimer(),
+                                  statusBar=lambda: types.SimpleNamespace(
+                                      showMessage=lambda *a, **k: None))
+        w._set_dirty = lambda v: setattr(w, "_dirty", v)
+        w._record_disk_state = lambda: None
+        w._watch_current_file = lambda: None
+        w.current_text = lambda: "新内容"
+        return w
+
+    def test_load_autosave_seconds_valid_and_invalid(self):
+        w = types.SimpleNamespace(settings=types.SimpleNamespace(
+            value=lambda k, d=None: "60"))
+        self.assertEqual(NibmarkWindow._load_autosave_seconds(w), 60)
+        w.settings = types.SimpleNamespace(value=lambda k, d=None: "abc")
+        self.assertEqual(NibmarkWindow._load_autosave_seconds(w), 30)
+        w.settings = types.SimpleNamespace(value=lambda k, d=None: "-5")
+        self.assertEqual(NibmarkWindow._load_autosave_seconds(w), 0)
+
+    def test_apply_interval_starts_and_stops(self):
+        w = types.SimpleNamespace(_autosave_timer=QTimer(), autosave_seconds=0)
+        NibmarkWindow._apply_autosave_interval(w)
+        self.assertFalse(w._autosave_timer.isActive())
+        w.autosave_seconds = 30
+        NibmarkWindow._apply_autosave_interval(w)
+        self.assertTrue(w._autosave_timer.isActive())
+        self.assertEqual(w._autosave_timer.interval(), 30000)
+        w._autosave_timer.stop()
+
+    def test_tick_writes_dirty_document_silently(self):
+        p = Path(tempfile.mkdtemp()) / "note.md"
+        write_text_file(p, "旧内容")
+        w = self._make_window()
+        w.current_file = str(p)
+        w._disk_mtime = p.stat().st_mtime_ns
+        self.calls = []
+        w._records = []
+
+        def record():
+            self.calls.append("record")
+
+        w._record_disk_state = record
+        w._set_dirty = lambda v: setattr(w, "_dirty", v)
+        w.statusBar = lambda: types.SimpleNamespace(
+            showMessage=lambda *a, **k: self.calls.append(a[0]))
+        NibmarkWindow._autosave_tick(w)
+        self.assertEqual(p.read_text(encoding="utf-8"), "新内容")
+        self.assertFalse(w._dirty)
+
+    def test_tick_skips_when_external_modification_detected(self):
+        p = Path(tempfile.mkdtemp()) / "note.md"
+        write_text_file(p, "旧内容")
+        w = self._make_window()
+        w.current_file = str(p)
+        w._disk_mtime = p.stat().st_mtime_ns - 1
+        messages = []
+        w.statusBar = lambda: types.SimpleNamespace(
+            showMessage=lambda *a, **k: messages.append(a[0]))
+        NibmarkWindow._autosave_tick(w)
+        self.assertEqual(p.read_text(encoding="utf-8"), "旧内容")
+        self.assertTrue(w._dirty)
+        self.assertIn("跳过", messages[0])
+
+    def test_settings_dialog_autosave_roundtrip(self):
+        from nibmark.settings_dialog import SettingsDialog
+        dlg = SettingsDialog(None, autosave=0)
+        self.assertEqual(dlg.autosave_seconds(), 0)
+        dlg.autosave_check.setChecked(True)
+        dlg.autosave_spin.setValue(45)
+        self.assertEqual(dlg.autosave_seconds(), 45)
+        dlg._reset()
+        self.assertEqual(dlg.autosave_seconds(), 30)
 
 
 if __name__ == "__main__":

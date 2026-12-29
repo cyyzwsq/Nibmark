@@ -6,6 +6,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -16,6 +17,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QRadioButton,
+    QSpinBox,
     QVBoxLayout,
 )
 
@@ -33,7 +35,7 @@ class SettingsDialog(QDialog):
     """返回值用 image_settings() 取。"""
 
     def __init__(self, parent=None, mode=MODE_DOC_ASSETS, folder="",
-                 naming=NAMING_UUID):
+                 naming=NAMING_UUID, autosave=30):
         super().__init__(parent)
         self.setWindowTitle("设置")
         self.setMinimumWidth(540)
@@ -96,6 +98,24 @@ class SettingsDialog(QDialog):
         self.note.setWordWrap(True)
         root.addWidget(self.note)
 
+        root.addWidget(self._tip("自动保存：定时把已命名的文档静默写回磁盘，"
+                                 "不会弹出保存对话框。"))
+
+        save_row = QHBoxLayout()
+        save_row.setContentsMargins(20, 0, 0, 0)
+        self.autosave_check = QCheckBox("启用自动保存，每")
+        self.autosave_spin = QSpinBox()
+        self.autosave_spin.setRange(5, 600)
+        self.autosave_spin.setSuffix(" 秒")
+        self.autosave_spin.setValue(autosave if autosave > 0 else 30)
+        self.autosave_check.setChecked(autosave > 0)
+        self.autosave_spin.setEnabled(autosave > 0)
+        self.autosave_check.toggled.connect(self.autosave_spin.setEnabled)
+        save_row.addWidget(self.autosave_check)
+        save_row.addWidget(self.autosave_spin)
+        save_row.addStretch(1)
+        root.addLayout(save_row)
+
         root.addStretch(1)
 
         box = QDialogButtonBox()
@@ -146,9 +166,15 @@ class SettingsDialog(QDialog):
         self._radios[MODE_DOC_ASSETS].setChecked(True)
         self.folder_edit.clear()
         self.naming_combo.setCurrentIndex(0)
+        self.autosave_check.setChecked(True)
+        self.autosave_spin.setValue(30)
         self._sync_enabled()
 
     # ---------------------------------------------------------------- 结果
+    def autosave_seconds(self):
+        """返回自动保存间隔秒数；未启用返回 0。"""
+        return self.autosave_spin.value() if self.autosave_check.isChecked() else 0
+
     def image_settings(self):
         mode = self._current_mode()
         folder = ""

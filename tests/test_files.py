@@ -8,6 +8,7 @@ from nibmark.files import (
     add_recent,
     create_doc_file,
     create_folder,
+    doc_paths_from_drop,
     normalize_doc_name,
     path_is_within,
     read_text_file,
@@ -182,6 +183,31 @@ class DocFileTests(unittest.TestCase):
         self.assertEqual(
             remove_path_prefix(items, r"D:\root"),
             [r"D:\other\c.md"])
+
+
+class DropPathsTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+
+    def test_all_documents_accepted(self):
+        md = self.root / "a.md"
+        txt = self.root / "b.txt"
+        md.write_text("a", encoding="utf-8")
+        txt.write_text("b", encoding="utf-8")
+        got = doc_paths_from_drop([str(md), str(txt)])
+        self.assertEqual(got, [md, txt])
+
+    def test_mixed_with_image_rejected(self):
+        md = self.root / "a.md"
+        png = self.root / "p.png"
+        md.write_text("a", encoding="utf-8")
+        png.write_bytes(b"x")
+        self.assertEqual(doc_paths_from_drop([str(md), str(png)]), [])
+
+    def test_empty_or_missing_returns_empty(self):
+        self.assertEqual(doc_paths_from_drop([]), [])
+        self.assertEqual(doc_paths_from_drop([str(self.root / "gone.md")]), [])
+        self.assertEqual(doc_paths_from_drop([None, ""]), [])
 
 
 if __name__ == "__main__":

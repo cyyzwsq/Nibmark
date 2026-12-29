@@ -61,3 +61,4 @@ KEY_THEME = "theme"
 KEY_IMAGE_MODE = "images/mode"          # doc_assets | doc_folder | custom
 KEY_IMAGE_DIR = "images/dir"            # 自定义目录
 KEY_IMAGE_NAMING = "images/naming"      # uuid | time | original
+KEY_AUTO_SAVE = "editor/autosave"       # 定时自动保存（秒）：0 表示关闭

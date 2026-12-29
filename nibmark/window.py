@@ -15,6 +15,7 @@ from PyQt6.QtCore import (
     QFile,
     QFileSystemWatcher,
     QMarginsF,
+    QRegularExpression,
     QSettings,
     Qt,
     QTimer,
@@ -68,6 +69,7 @@ from .config import (
     APP_NAME,
     BUILTIN_THEME_DIR,
     HIGHLIGHT_DIR,
+    KEY_AUTO_SAVE,
     KEY_IMAGE_DIR,
     KEY_IMAGE_MODE,
     KEY_IMAGE_NAMING,
@@ -83,6 +85,7 @@ from .files import (
     add_recent,
     create_doc_file,
     create_folder,
+    doc_paths_from_drop,
     normalize_doc_name,
     path_is_within,
     read_text_file,
@@ -168,6 +171,20 @@ class _Editor(QPlainTextEdit):
 
     def insertFromMimeData(self, source):           # noqa: N802
         self._window._insert_mime(source)
+
+    def dragEnterEvent(self, event):               # noqa: N802
+        if self._window._doc_drop_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event):                    # noqa: N802
+        paths = self._window._doc_drop_paths(event.mimeData())
+        if paths:
+            event.acceptProposedAction()
+            self._window._open_dropped_docs(paths)
+            return
+        super().dropEvent(event)
 
     def keyPressEvent(self, event):                # noqa: N802
         key = event.key()
@@ -255,6 +272,62 @@ class _Editor(QPlainTextEdit):
 _DOC_SUFFIXES = (".md", ".markdown", ".mdown", ".txt")
 
 
+def build_find_regex(needle, case_sensitive=False, whole_word=False, use_regex=False):
+    """按查找开关构建 QRegularExpression；表达式为空或无效返回 None。"""
+    if not needle:
+        return None
+    pattern = needle if use_regex else re.escape(needle)
+    if whole_word and not use_regex:
+        pattern = r"(?<!\w)" + pattern + r"(?!\w)"
+    opts = QRegularExpression.PatternOption.NoPatternOption
+    if not case_sensitive:
+        opts |= QRegularExpression.PatternOption.CaseInsensitiveOption
+    rx = QRegularExpression(pattern, opts)
+    return rx if rx.isValid() else None
+
+
+def expand_replacement(replacement, groups):
+    """把替换文本里的 \\1..\\9 换成捕获组内容；组号越界时保留原样。"""
+    def sub(match):
+        idx = int(match.group(1))
+        return groups[idx] if idx < len(groups) else match.group(0)
+    return re.sub(r"\\(\d)", sub, replacement)
+
+
+def _checked(obj, name):
+    box = getattr(obj, name, None)
+    return bool(box is not None and box.isChecked())
+
+
+def regex_from_controls(obj):
+    """按查找栏控件状态构建正则；表达式为空或非法返回 None。"""
+    return build_find_regex(
+        obj.find_edit.text(),
+        case_sensitive=_checked(obj, "case_box"),
+        whole_word=_checked(obj, "whole_box"),
+        use_regex=_checked(obj, "regex_box"),
+    )
+
+
+def replacement_for(rx, matched_text, repl, use_regex):
+    """正则模式下展开 \\1 分组引用，普通模式下原样返回。"""
+    if not use_regex:
+        return repl
+    m = rx.match(matched_text)
+    groups = m.capturedTexts() if m.hasMatch() else []
+    return expand_replacement(repl, groups)
+
+
+def selection_is_full_match(cur, rx):
+    """当前选区是否正好是正则的一次完整匹配。"""
+    if not cur.hasSelection():
+        return False
+    sel = cur.selectedText().replace("\u2029", "\n")
+    m = rx.match(sel)
+    return bool(m.hasMatch() and m.capturedStart() == 0
+                and m.capturedEnd() == len(sel))
+
+
 def classify_preview_link(scheme, has_fragment, is_local_file, link_clicked, local_path):
     """分类预览页里的链接点击，返回 (动作, 目标)。
 
@@ -320,6 +393,7 @@ class NibmarkWindow(QMainWindow):
         elif sys.platform.startswith("win"):
             self.setWindowIcon(QIcon(sys.executable))
         self.resize(1380, 920)
+        self.setAcceptDrops(True)
 
         self.settings = _make_settings()
         self.current_file = None
@@ -332,6 +406,9 @@ class NibmarkWindow(QMainWindow):
         self.image_mode = self.settings.value(KEY_IMAGE_MODE, MODE_DOC_ASSETS)
         self.image_dir = self.settings.value(KEY_IMAGE_DIR, "")
         self.image_naming = self.settings.value(KEY_IMAGE_NAMING, "uuid")
+
+        # 自动保存：0 表示关闭；默认 30 秒
+        self.autosave_seconds = self._load_autosave_seconds()
 
         self.assets = resolve_assets()
         self.custom_themes = {}
@@ -379,6 +456,10 @@ class NibmarkWindow(QMainWindow):
         self._watch_timer.timeout.connect(self._check_external_change)
         self._fs_watcher = QFileSystemWatcher(self)
         self._fs_watcher.directoryChanged.connect(self._on_dir_changed_signal)
+
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self._autosave_tick)
+        self._apply_autosave_interval()
 
         self._build_ui()
         self._build_menubar()
@@ -429,6 +510,14 @@ class NibmarkWindow(QMainWindow):
         self.case_box = QCheckBox("区分大小写")
         self.case_box.stateChanged.connect(self.highlight_matches)
 
+        self.whole_box = QCheckBox("全词匹配")
+        self.whole_box.setToolTip("只匹配完整单词（英文、数字）")
+        self.whole_box.stateChanged.connect(self.highlight_matches)
+
+        self.regex_box = QCheckBox("正则")
+        self.regex_box.setToolTip("按正则表达式查找；替换时支持 \\1 分组引用")
+        self.regex_box.stateChanged.connect(self._on_regex_toggled)
+
         self.find_count = QLabel("0/0")
         self.find_count.setMinimumWidth(54)
         self.find_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -451,6 +540,8 @@ class NibmarkWindow(QMainWindow):
         fb.addWidget(mk("替换", self.replace_one))
         fb.addWidget(mk("全部替换", self.replace_all))
         fb.addWidget(self.case_box)
+        fb.addWidget(self.whole_box)
+        fb.addWidget(self.regex_box)
         fb.addStretch(1)
         fb.addWidget(mk("✕", self.close_find, "关闭（Esc）"))
 
@@ -797,16 +888,22 @@ class NibmarkWindow(QMainWindow):
     # ------------------------------------------------------------ 设置
     def open_settings(self):
         dlg = SettingsDialog(self, mode=self.image_mode, folder=self.image_dir,
-                             naming=self.image_naming)
+                             naming=self.image_naming,
+                             autosave=self.autosave_seconds)
         if not dlg.exec():
             return
         mode, folder, naming = dlg.image_settings()
         self.image_mode, self.image_dir, self.image_naming = mode, folder, naming
+        self.autosave_seconds = dlg.autosave_seconds()
         self.settings.setValue(KEY_IMAGE_MODE, mode)
         self.settings.setValue(KEY_IMAGE_DIR, folder)
         self.settings.setValue(KEY_IMAGE_NAMING, naming)
+        self.settings.setValue(KEY_AUTO_SAVE, self.autosave_seconds)
         self.settings.sync()
-        self.statusBar().showMessage(f"图片位置：{self.image_location_text()}", 3500)
+        self._apply_autosave_interval()
+        self.statusBar().showMessage(
+            f"图片位置：{self.image_location_text()}"
+            f" · 自动保存：{self._autosave_text()}", 3500)
 
     def image_location_text(self):
         if self.image_mode == "custom":
@@ -814,6 +911,48 @@ class NibmarkWindow(QMainWindow):
         if self.image_mode == "doc_folder":
             return "文档同名文件夹"
         return "文档同级 assets/"
+
+    # ------------------------------------------------------------ 自动保存
+    def _load_autosave_seconds(self):
+        try:
+            value = int(self.settings.value(KEY_AUTO_SAVE, 30))
+        except (TypeError, ValueError):
+            value = 30
+        return value if value >= 0 else 0
+
+    def _apply_autosave_interval(self):
+        timer = getattr(self, "_autosave_timer", None)
+        if timer is None:
+            return
+        timer.stop()
+        if self.autosave_seconds > 0:
+            timer.setInterval(int(self.autosave_seconds) * 1000)
+            timer.start()
+
+    def _autosave_text(self):
+        return (f"每 {self.autosave_seconds} 秒" if self.autosave_seconds > 0
+                else "关闭")
+
+    def _autosave_tick(self):
+        """只静默保存“已命名且已修改”的文档；不覆盖外部更改，不弹窗。"""
+        if not getattr(self, "_dirty", False) or not self.current_file:
+            return
+        try:
+            stat = Path(self.current_file).stat()
+        except OSError:
+            return
+        if self._disk_mtime is not None and stat.st_mtime_ns != self._disk_mtime:
+            # 磁盘已被其他程序改动：跳过本轮，交给外部修改检测流程处理
+            self.statusBar().showMessage("检测到文件已被外部修改，已跳过自动保存", 3000)
+            return
+        try:
+            write_text_file(self.current_file, self.current_text())
+        except Exception:
+            return
+        self._set_dirty(False)
+        self._record_disk_state()
+        self._watch_current_file()
+        self.statusBar().showMessage("已自动保存", 1500)
 
     # ------------------------------------------------------------ 主题
     def _theme_source_dirs(self):
@@ -1296,53 +1435,86 @@ class NibmarkWindow(QMainWindow):
             flags |= QTextDocument.FindFlag.FindBackward
         return flags
 
+    def _on_regex_toggled(self):
+        enable = self.regex_box.isChecked()
+        # 正则模式下“全词匹配”没有意义，由正则自己控制边界
+        self.whole_box.setEnabled(not enable)
+        self.highlight_matches()
+
+    def _regex(self):
+        """按当前开关构建正则；表达式非法或为空返回 None。"""
+        return regex_from_controls(self)
+
     def _find(self, backward=False):
-        needle = self.find_edit.text()
-        if not needle:
+        if not self.find_edit.text():
             self.statusBar().showMessage("请输入查找内容", 1500)
             return False
-        found = self.editor.find(needle, self._flags(backward))
-        if not found:
-            cur = self._cursor()
-            cur.movePosition(QTextCursor.MoveOperation.End if backward
-                             else QTextCursor.MoveOperation.Start)
-            self.editor.setTextCursor(cur)
-            found = self.editor.find(needle, self._flags(backward))
-        if not found:
+        doc = self.editor.document()
+        rx = self._regex()
+        if rx is None:
+            self.statusBar().showMessage("正则表达式无效", 2500)
+            self.highlight_matches()
+            return False
+        flags = QTextDocument.FindFlag.FindBackward if backward else QTextDocument.FindFlag(0)
+        cur = doc.find(rx, self.editor.textCursor(), flags)
+        if cur.isNull():
+            edge = QTextCursor(doc)
+            edge.movePosition(QTextCursor.MoveOperation.End if backward
+                              else QTextCursor.MoveOperation.Start)
+            cur = doc.find(rx, edge, flags)
+        if cur.isNull():
             self.statusBar().showMessage("没有找到匹配项", 2000)
+            self.highlight_matches()
+            return False
+        self.editor.setTextCursor(cur)
         self.highlight_matches()
-        return found
+        return True
 
     def find_next(self): self._find(False)
     def find_prev(self): self._find(True)
 
+    def _replacement_for(self, rx, matched_text, repl):
+        """正则模式下展开 \\1 分组引用，普通模式下原样返回。"""
+        return replacement_for(rx, matched_text, repl, self._using_regex())
+
     def replace_one(self):
-        needle = self.find_edit.text()
-        if not needle:
+        if not self.find_edit.text():
+            return
+        rx = regex_from_controls(self)
+        if rx is None:
+            self.statusBar().showMessage("正则表达式无效", 2500)
             return
         cur = self._cursor()
-        sel = cur.selectedText()
-        matches = (sel == needle if self.case_box.isChecked()
-                   else sel.lower() == needle.lower())
-        if cur.hasSelection() and matches:
-            cur.insertText(self.replace_edit.text())
+        if selection_is_full_match(cur, rx):
+            sel = cur.selectedText().replace("\u2029", "\n")
+            repl = replacement_for(rx, sel, self.replace_edit.text(),
+                                   _checked(self, "regex_box"))
+            cur.insertText(repl)
             self.editor.setTextCursor(cur)
         self._find(False)
 
     def replace_all(self):
-        needle = self.find_edit.text()
-        if not needle:
+        if not self.find_edit.text():
+            return
+        rx = regex_from_controls(self)
+        if rx is None:
+            self.statusBar().showMessage("正则表达式无效", 2500)
             return
         repl = self.replace_edit.text()
+        use_regex = _checked(self, "regex_box")
         doc = self.editor.document()
         cur = QTextCursor(doc)
         count = 0
         cur.beginEditBlock()
         while True:
-            cur = doc.find(needle, cur, self._flags(False))
+            cur = doc.find(rx, cur, QTextDocument.FindFlag(0))
             if cur.isNull():
                 break
-            cur.insertText(repl)
+            if cur.selectionStart() == cur.selectionEnd():
+                cur.movePosition(QTextCursor.MoveOperation.NextCharacter)
+                continue
+            matched_text = cur.selectedText().replace("\u2029", "\n")
+            cur.insertText(replacement_for(rx, matched_text, repl, use_regex))
             count += 1
         cur.endEditBlock()
         self.statusBar().showMessage(f"已替换 {count} 处", 3000)
@@ -1351,6 +1523,11 @@ class NibmarkWindow(QMainWindow):
     def highlight_matches(self):
         needle = self.find_edit.text()
         if not needle or not self.find_bar.isVisible():
+            self.editor.setExtraSelections([])
+            self.find_count.setText("0/0")
+            return
+        rx = self._regex()
+        if rx is None:
             self.editor.setExtraSelections([])
             self.find_count.setText("0/0")
             return
@@ -1365,11 +1542,15 @@ class NibmarkWindow(QMainWindow):
             fmt.setForeground(QColor("#000000"))
 
         max_highlight = 2000      # 大文件搜常见字符时不建几万个 ExtraSelection 卡死界面
-        sels, cur, total = [], QTextCursor(doc), 0
+        sels, total = [], 0
+        cur = QTextCursor(doc)
         while True:
-            cur = doc.find(needle, cur, self._flags(False))
+            cur = doc.find(rx, cur, QTextDocument.FindFlag(0))
             if cur.isNull():
                 break
+            if cur.selectionStart() == cur.selectionEnd():
+                cur.movePosition(QTextCursor.MoveOperation.NextCharacter)
+                continue
             total += 1
             if len(sels) < max_highlight:
                 sel = QTextEdit.ExtraSelection()
@@ -1685,6 +1866,35 @@ class NibmarkWindow(QMainWindow):
         self._set_dirty(False)
         self._update_title()
         self.render_now(force=True)
+
+    def _doc_drop_paths(self, mime):
+        """只有拖入项全部是本地文档时返回路径，否则返回空列表。"""
+        if mime is None or not mime.hasUrls():
+            return []
+        return doc_paths_from_drop([u.toLocalFile() for u in mime.urls()])
+
+    def _open_dropped_docs(self, paths):
+        if not paths:
+            return
+        opened = self.load_path(str(paths[0]))
+        if opened and len(paths) > 1:
+            self.statusBar().showMessage(
+                f"已打开 {paths[0].name}；一次只能打开一个文件，其余 {len(paths) - 1} 个未处理",
+                4000)
+
+    def dragEnterEvent(self, event):                # noqa: N802
+        if self._doc_drop_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event):                     # noqa: N802
+        paths = self._doc_drop_paths(event.mimeData())
+        if paths:
+            event.acceptProposedAction()
+            self._open_dropped_docs(paths)
+            return
+        super().dropEvent(event)
 
     def load_path(self, path):
         if getattr(self, "_dirty", False) and not self._confirm_discard():

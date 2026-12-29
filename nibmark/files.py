@@ -147,6 +147,17 @@ def remove_path_prefix(items, target):
     return [str(item) for item in (items or [])
             if not path_is_within(str(item), target)]
 
+
+def doc_paths_from_drop(paths):
+    """拖入内容全部是本地 Markdown 文档时返回这些路径，否则返回空列表。"""
+    items = [Path(p) for p in (paths or []) if p]
+    if not items:
+        return []
+    for p in items:
+        if not p.is_file() or p.suffix.lower() not in _DOC_SUFFIXES:
+            return []
+    return items
+
 _BOMS = (
     (b"\xef\xbb\xbf", "utf-8-sig"),
     (b"\xff\xfe\x00\x00", "utf-32"),
