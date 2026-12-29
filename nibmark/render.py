@@ -437,8 +437,35 @@ _INIT_JS = """
         return true;
       } catch (e) { return false; }
     },
-    scrollY: function () { return window.scrollY || 0; }
+    scrollY: function () { return window.scrollY || 0; },
+    // 同步滚动：按可滚动高度比例定位，页面不可滚动时返回 false
+    scrollToRatio: function (ratio) {
+      var max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (max <= 0) return false;
+      ratio = Math.max(0, Math.min(1, Number(ratio) || 0));
+      window.scrollTo(0, Math.round(max * ratio));
+      return true;
+    },
+    // 同步滚动：当前位于可滚动范围的比例
+    scrollRatio: function () {
+      var max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      return max <= 0 ? 0 : (window.scrollY || 0) / max;
+    }
   };
+
+  // 滚动时用 console.log 上报当前位置比例，Python 端拦截后同步编辑器
+  var scrollPending = false;
+  window.addEventListener('scroll', function () {
+    if (scrollPending) return;
+    scrollPending = true;
+    window.requestAnimationFrame(function () {
+      scrollPending = false;
+      try {
+        if (window.__nib)
+          console.log('__nib_scroll:' + window.__nib.scrollRatio().toFixed(5));
+      } catch (e) { /* 忽略 */ }
+    });
+  }, { passive: true });
 
   if (document.readyState === 'loading')
     document.addEventListener('DOMContentLoaded', runAll);

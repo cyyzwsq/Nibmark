@@ -113,6 +113,7 @@ KEY_UI_GEOMETRY = "ui/geometry"
 KEY_UI_SPLITTER = "ui/splitter"
 KEY_UI_SIDEBAR = "ui/sidebar"
 KEY_UI_PREVIEW = "ui/preview"
+KEY_SYNC_SCROLL = "ui/sync_scroll"
 KEY_RECENT_FILES = "files/recent"
 MAX_RECENT = 10
 
@@ -361,6 +362,17 @@ class _PreviewPage(QWebEnginePage):
     def createWindow(self, _window_type):           # noqa: N802
         return None                                 # 禁止 window.open / target=_blank 弹窗
 
+    def javaScriptConsoleMessage(self, level, message, line, source):  # noqa: N802
+        # 预览页滚动时用 console.log 上报比例，用于反向同步到编辑器
+        if message and message.startswith("__nib_scroll:"):
+            try:
+                ratio = float(message.split(":", 1)[1])
+            except ValueError:
+                return
+            self._owner._on_preview_scrolled(ratio)
+            return
+        super().javaScriptConsoleMessage(level, message, line, source)
+
     def acceptNavigationRequest(self, url, nav_type, is_main_frame):
         if not is_main_frame:
             return True
@@ -409,6 +421,10 @@ class NibmarkWindow(QMainWindow):
 
         # 自动保存：0 表示关闭；默认 30 秒
         self.autosave_seconds = self._load_autosave_seconds()
+
+        # 同步滚动：默认开启；_sync_guard 是防回环时间戳
+        self.sync_scroll = self._load_sync_scroll()
+        self._sync_guard = 0.0
 
         self.assets = resolve_assets()
         self.custom_themes = {}
@@ -487,6 +503,13 @@ class NibmarkWindow(QMainWindow):
         self.editor.setTabStopDistance(32)
         self.editor.setPlaceholderText("在这里写 Markdown …")
         self.editor.textChanged.connect(self.on_text_changed)
+
+        # 同步滚动：编辑器 → 预览（节流）；预览 → 编辑器走页面控制台上报
+        self._scroll_sync_timer = QTimer(self)
+        self._scroll_sync_timer.setSingleShot(True)
+        self._scroll_sync_timer.setInterval(30)
+        self._scroll_sync_timer.timeout.connect(self._push_scroll_to_preview)
+        self.editor.verticalScrollBar().valueChanged.connect(self._on_editor_scrolled)
 
         # 查找替换栏
         self.find_bar = QFrame()
@@ -747,6 +770,8 @@ class NibmarkWindow(QMainWindow):
                                      "Ctrl+Shift+1", checkable=True, checked=True)
         self.act_preview = self._act(m, "预览", self.toggle_preview,
                                      "Ctrl+Shift+2", checkable=True, checked=True)
+        self.act_sync_scroll = self._act(m, "同步滚动", self.toggle_sync_scroll,
+                                         checkable=True, checked=self.sync_scroll)
         m.addSeparator()
         self.theme_menu = m.addMenu("主题")
         self._rebuild_theme_menu()
@@ -1200,6 +1225,7 @@ class NibmarkWindow(QMainWindow):
             self._after_render()
             return
         self._page_ready = True
+        self._sync_guard = time.monotonic()
         if self._pending_scroll:
             self.preview.page().runJavaScript(
                 "window.scrollTo(0,%d);" % int(self._pending_scroll))
@@ -1210,6 +1236,64 @@ class NibmarkWindow(QMainWindow):
         """预览已经是最新内容，排队中的 PDF 导出可以落地了。"""
         if self._pending_pdf and not self._pdf_timer.isActive():
             self._pdf_timer.start()
+
+    # ------------------------------------------------------------ 同步滚动
+    def _load_sync_scroll(self):
+        raw = self.settings.value(KEY_SYNC_SCROLL, True)
+        if isinstance(raw, bool):
+            return raw
+        return str(raw).strip().lower() not in ("false", "0", "no", "off", "")
+
+    def toggle_sync_scroll(self, checked=None):
+        if checked is None:
+            checked = not getattr(self, "sync_scroll", False)
+        self.sync_scroll = bool(checked)
+        if hasattr(self, "act_sync_scroll"):
+            self.act_sync_scroll.blockSignals(True)
+            self.act_sync_scroll.setChecked(self.sync_scroll)
+            self.act_sync_scroll.blockSignals(False)
+        self.settings.setValue(KEY_SYNC_SCROLL, self.sync_scroll)
+        self.settings.sync()
+        self.statusBar().showMessage(
+            "同步滚动：开启" if self.sync_scroll else "同步滚动：关闭", 2000)
+
+    def _on_editor_scrolled(self, _value=None):
+        if not getattr(self, "sync_scroll", False):
+            return
+        if time.monotonic() - getattr(self, "_sync_guard", 0.0) < 0.25:
+            return
+        timer = getattr(self, "_scroll_sync_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _push_scroll_to_preview(self):
+        if not getattr(self, "sync_scroll", False) or not getattr(self, "_page_ready", False):
+            return
+        bar = self.editor.verticalScrollBar()
+        rng = bar.maximum() - bar.minimum()
+        if rng <= 0:
+            return
+        ratio = (bar.value() - bar.minimum()) / rng
+        self._sync_guard = time.monotonic()
+        self.preview.page().runJavaScript(
+            "window.__nib ? window.__nib.scrollToRatio(%r) : false" % float(ratio))
+
+    def _on_preview_scrolled(self, ratio):
+        if not getattr(self, "sync_scroll", False) or not getattr(self, "_page_ready", False):
+            return
+        if time.monotonic() - getattr(self, "_sync_guard", 0.0) < 0.25:
+            return
+        try:
+            ratio = float(ratio)
+        except (TypeError, ValueError):
+            return
+        ratio = max(0.0, min(1.0, ratio))
+        bar = self.editor.verticalScrollBar()
+        rng = bar.maximum() - bar.minimum()
+        if rng <= 0:
+            return
+        self._sync_guard = time.monotonic()
+        bar.setValue(bar.minimum() + round(rng * ratio))
 
     def _refresh_outline(self, toc):
         self.outline.clear()

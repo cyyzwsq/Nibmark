@@ -424,5 +424,87 @@ class AutosaveTests(unittest.TestCase):
         self.assertEqual(dlg.autosave_seconds(), 30)
 
 
+class _FakeBar:
+    def __init__(self, maximum=200, value=0):
+        self._min = 0
+        self._max = maximum
+        self._value = value
+
+    def minimum(self):
+        return self._min
+
+    def maximum(self):
+        return self._max
+
+    def value(self):
+        return self._value
+
+    def setValue(self, v):
+        self._value = v
+
+
+class SyncScrollTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_load_sync_scroll_defaults_true_and_parses_false(self):
+        w = types.SimpleNamespace(settings=types.SimpleNamespace(
+            value=lambda k, d=None: d))
+        self.assertTrue(NibmarkWindow._load_sync_scroll(w))
+        w.settings = types.SimpleNamespace(value=lambda k, d=None: "false")
+        self.assertFalse(NibmarkWindow._load_sync_scroll(w))
+
+    def test_editor_scroll_pushes_ratio_to_preview(self):
+        bar = _FakeBar(200, 100)
+        editor = types.SimpleNamespace(verticalScrollBar=lambda: bar)
+        js_calls = []
+
+        class Page:
+            def __init__(self):
+                self.calls = js_calls
+
+            def runJavaScript(self, js):
+                self.calls.append(js)
+
+        page = Page()
+        w = types.SimpleNamespace(
+            sync_scroll=True, _page_ready=True, editor=editor, _sync_guard=0.0,
+            preview=types.SimpleNamespace(page=lambda: page))
+        NibmarkWindow._push_scroll_to_preview(w)
+        self.assertEqual(len(js_calls), 1)
+        self.assertIn("scrollToRatio(0.5", js_calls[0])
+
+    def test_preview_scroll_sets_editor_position_with_guard(self):
+        bar = _FakeBar(200, 0)
+        editor = types.SimpleNamespace(verticalScrollBar=lambda: bar)
+        w = types.SimpleNamespace(
+            sync_scroll=True, _page_ready=True, editor=editor, _sync_guard=0.0)
+        NibmarkWindow._on_preview_scrolled(w, 0.25)
+        self.assertEqual(bar.value(), 50)
+        # 防回环窗口内忽略后续回传
+        NibmarkWindow._on_preview_scrolled(w, 0.9)
+        self.assertEqual(bar.value(), 50)
+
+    def test_disabled_sync_scroll_does_nothing(self):
+        bar = _FakeBar(200, 0)
+        editor = types.SimpleNamespace(verticalScrollBar=lambda: bar)
+        w = types.SimpleNamespace(
+            sync_scroll=False, _page_ready=True, editor=editor, _sync_guard=0.0)
+        NibmarkWindow._on_preview_scrolled(w, 0.5)
+        self.assertEqual(bar.value(), 0)
+
+    def test_preview_page_exposes_scroll_helpers(self):
+        from nibmark.render import page_html
+        html = page_html("<p>x</p>", {
+            "bg": "#fff", "fg": "#000", "sub": "#666", "line": "#ddd",
+            "accent": "#06f", "code_bg": "#eee", "code_fg": "#111",
+            "quote_border": "#ccc", "quote_fg": "#444", "th_bg": "#f5f5f5",
+            "mermaid_bg": "#fafafa", "dark": False, "pyg": "default", "label": "t",
+        }, {"katex_css": "k.css", "katex_js": "k.js", "mermaid_js": "m.js"})
+        for needle in ("scrollToRatio", "scrollRatio", "__nib_scroll:"):
+            self.assertIn(needle, html)
+
+
 if __name__ == "__main__":
     unittest.main()
