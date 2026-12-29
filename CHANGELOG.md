@@ -28,6 +28,13 @@
 
 - 语法高亮重上色会触发 `textChanged`，导致换主题 / 启动时文档被误判为「已修改」，关闭时多弹一次保存提示。现在只以 `QTextDocument.contentsChange` 的字符增删判断真实编辑。
 - 换主题不再顺带触发一次全量预览重排（高亮刷新与内容渲染分离）。
+- 修掉「自定义 CSS 主题选过一次、重启又变回 Default」：主题名校验原来在扫描 `themes/` 之前执行，自定义主题还没加载就被判为无效；现在扫描完再校验，存的是 CSS 主题名也能正常恢复。
+
+### 移除
+
+- 内置主题删掉 4 套：Solarized Light、Solarized Dark、Catppuccin Latte、Gruvbox（内置 11 → 7 套）。
+- 自定义主题删掉 2 套：`themes/姹紫.css`、`themes/橙心.css`。
+- 如果之前用的正是这些主题，启动时会自动回落到 Default，不会白屏或报错。
 
 ### 变更
 

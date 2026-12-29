@@ -38,7 +38,7 @@ python main.py
 | 界面 | VSCode 风格菜单栏（文件 / 编辑 / 格式 / 段落 / 视图 / 帮助）+ 右上角快捷开关；菜单下一排**格式工具条**，按钮不抢焦点，点完接着打字 |
 | 布局 | 左（文件树 / 大纲 / 搜索）+ 中（源码）+ 右（预览）三栏，可拖动分割条；窗口大小、分栏比例、面板显隐都会记住 |
 | 文件夹搜索 | **Ctrl+Shift+F** 搜整个文件夹：结果按文件分组、显示行号与命中片段，点一下跳到源码对应位置；支持区分大小写 / 全词 / 正则，自动跳过隐藏目录、依赖目录与二进制文件 |
-| 主题 | 11 套内置（Default、GitHub、Notion、Solarized 明暗、Catppuccin 明暗、Dracula、Gruvbox、Nord、One Dark）+ `themes/` 目录下的 CSS 主题 |
+| 主题 | 7 套内置（Default、GitHub、Notion、Dracula、Nord、Catppuccin Mocha、One Dark）+ `themes/` 目录下的 CSS 主题 |
 | 主题机制 | 界面、正文、代码、Mermaid、公式**同色系联动**；主题选择会自动记住 |
 | 代码高亮 | Pygments 端侧着色，纯离线；每个代码块右上角带语言标签；未改动的代码块走 LRU 缓存不重算 |
 | 公式 | KaTeX，支持 `$行内$`、`$$块级$$`、`\(...\)`、`\[...\]` |
@@ -170,7 +170,7 @@ Nibmark/
 ├─ nibmark/
 │  ├─ __init__.py              版本号
 │  ├─ config.py                路径、常量、偏好键名
-│  ├─ themes.py                11 套内置主题 + 界面 QSS + CSS 工具
+│  ├─ themes.py                7 套内置主题 + 界面 QSS + CSS 工具
 │  ├─ render.py                Markdown → HTML 管线（代码块/公式占位符保护）
 │  ├─ highlight.py             源码区 Markdown 语法高亮（跟随主题）
 │  ├─ search.py                跨文件全文搜索（过滤、命中、上下文片段）
@@ -271,7 +271,7 @@ pyinstaller --noconfirm --windowed --name Nibmark ^
 ### 说明
 
 - `--add-data "libs;libs"` 必须有，否则离线公式 / 流程图失效；
-- `--add-data "themes;themes"` 用来打包 `themes/` 目录下的 CSS 主题（含示例高亮模板，会被放进 `_internal/themes` 作为只读主题加载）；这些 CSS 主题在列表里以「·自定义」项出现，与 11 套内置主题并存。用户往 exe 同级 `themes/`（或目录只读时的 `%APPDATA%\Nibmark\themes`）里放的主题也会一并加载，同名时后读的覆盖先读的；
+- `--add-data "themes;themes"` 用来打包 `themes/` 目录下的 CSS 主题（含示例高亮模板，会被放进 `_internal/themes` 作为只读主题加载）；这些 CSS 主题在列表里以「·自定义」项出现，与 7 套内置主题并存。用户往 exe 同级 `themes/`（或目录只读时的 `%APPDATA%\Nibmark\themes`）里放的主题也会一并加载，同名时后读的覆盖先读的；
 - 代码里已经做了 `sys._MEIPASS` 兼容，`--onefile` 单文件模式也能找到 `libs`（但单文件启动慢、易被杀软误报，推荐目录版）；
 - 精简体积可在干净虚拟环境里打包，避免混入无关库。
 

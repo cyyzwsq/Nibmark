@@ -42,7 +42,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel1=欢迎安装 [name]
-WelcomeLabel2=这会把 [name] {#AppVer} 安装到你的电脑。%n%n本地 Markdown 编辑器：实时预览、大纲、11 套主题、代码高亮、公式与流程图，全部离线可用。%n%n继续请点「下一步」。
+WelcomeLabel2=这会把 [name] {#AppVer} 安装到你的电脑。%n%n本地 Markdown 编辑器：实时预览、大纲、7 套主题、代码高亮、公式与流程图，全部离线可用。%n%n继续请点「下一步」。
 WizardSelectDir=选择安装位置
 SelectDirDesc=[name] 将被安装到下面的文件夹。
 SelectDirLabel3=安装程序会把 [name] 装到下面的文件夹，点「浏览」可以换一个位置。

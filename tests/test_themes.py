@@ -50,6 +50,14 @@ class ThemeTableTests(unittest.TestCase):
             if not theme["dark"]:
                 self.assertNotIn(theme["pyg"], dark_only, f"{name} 用了深色代码配色")
 
+    def test_removed_themes_are_gone(self):
+        for name in ("solarized-light", "solarized-dark", "catppuccin-latte", "gruvbox"):
+            self.assertNotIn(name, THEMES)
+        self.assertEqual(set(THEME_ORDER), {
+            "default", "github", "notion", "dracula", "nord",
+            "catppuccin-mocha", "one-dark",
+        })
+
     def test_build_qss_renders_for_every_theme(self):
         for name, theme in THEMES.items():
             qss = build_qss(theme)

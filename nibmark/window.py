@@ -773,8 +773,6 @@ class NibmarkWindow(QMainWindow):
         self.current_file = None
         self._dirty = False
         self.theme_name = self.settings.value(KEY_THEME, "default")
-        if self.theme_name not in THEMES:
-            self.theme_name = "default"
 
         # 图片落盘偏好
         self.image_mode = self.settings.value(KEY_IMAGE_MODE, MODE_DOC_ASSETS)
@@ -819,6 +817,9 @@ class NibmarkWindow(QMainWindow):
         THEME_DIR.mkdir(parents=True, exist_ok=True)
         HIGHLIGHT_DIR.mkdir(parents=True, exist_ok=True)
         self.reload_theme_files()
+        # 校验放在扫描自定义主题之后：否则存的是 CSS 主题名，每次启动都会被重置成 default
+        if self.theme_name not in self.all_themes():
+            self.theme_name = "default"
 
         self.render_timer = QTimer(self)
         self.render_timer.setSingleShot(True)

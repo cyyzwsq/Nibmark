@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""11 套内置主题与 Qt 样式表。
+"""7 套内置主题与 Qt 样式表。
 
 主题字典同时驱动界面 QSS、预览 CSS、代码高亮和 Mermaid 底色，
 换主题时整块换掉，不会出现半边亮半边暗。
@@ -34,24 +34,6 @@ THEMES = {
         "quote_border": "#e5e7eb", "quote_fg": "#787774", "th_bg": "#f7f6f3",
         "mermaid_bg": "#ffffff",
     },
-    "solarized-light": {
-        "label": "Solarized Light", "dark": False, "pyg": "solarized-light",
-        "bg": "#fdf6e3", "panel": "#f7f0dc", "toolbar": "#eee8d5",
-        "fg": "#657b83", "sub": "#93a1a1", "line": "#e0d8c0",
-        "accent": "#268bd2", "hover": "#eee8d5",
-        "code_bg": "#eee8d5", "code_fg": "#dc322f",
-        "quote_border": "#b58900", "quote_fg": "#586e75", "th_bg": "#eee8d5",
-        "mermaid_bg": "#fdf6e3",
-    },
-    "catppuccin-latte": {
-        "label": "Catppuccin Latte", "dark": False, "pyg": "friendly",
-        "bg": "#eff1f5", "panel": "#e8ebf1", "toolbar": "#e6e9ef",
-        "fg": "#4c4f69", "sub": "#6c6f85", "line": "#dce0e8",
-        "accent": "#1e66f5", "hover": "#e2e5ec",
-        "code_bg": "#e6e9ef", "code_fg": "#d20f39",
-        "quote_border": "#dc8a78", "quote_fg": "#6c6f85", "th_bg": "#e6e9ef",
-        "mermaid_bg": "#eff1f5",
-    },
     "dracula": {
         "label": "Dracula", "dark": True, "pyg": "dracula",
         "bg": "#282a36", "panel": "#22232d", "toolbar": "#21222c",
@@ -61,15 +43,6 @@ THEMES = {
         "quote_border": "#6272a4", "quote_fg": "#bd93f9", "th_bg": "#21222c",
         "mermaid_bg": "#282a36",
     },
-    "gruvbox": {
-        "label": "Gruvbox Dark", "dark": True, "pyg": "gruvbox-dark",
-        "bg": "#282828", "panel": "#232323", "toolbar": "#3c3836",
-        "fg": "#ebdbb2", "sub": "#928374", "line": "#504945",
-        "accent": "#fabd2f", "hover": "#3c3836",
-        "code_bg": "#3c3836", "code_fg": "#fb4934",
-        "quote_border": "#b8bb26", "quote_fg": "#fabd2f", "th_bg": "#3c3836",
-        "mermaid_bg": "#282828",
-    },
     "nord": {
         "label": "Nord", "dark": True, "pyg": "nord",
         "bg": "#2e3440", "panel": "#2a2f3a", "toolbar": "#3b4252",
@@ -78,15 +51,6 @@ THEMES = {
         "code_bg": "#3b4252", "code_fg": "#88c0d0",
         "quote_border": "#5e81ac", "quote_fg": "#b48ead", "th_bg": "#3b4252",
         "mermaid_bg": "#2e3440",
-    },
-    "solarized-dark": {
-        "label": "Solarized Dark", "dark": True, "pyg": "solarized-dark",
-        "bg": "#002b36", "panel": "#00252f", "toolbar": "#073642",
-        "fg": "#839496", "sub": "#586e75", "line": "#0c4a58",
-        "accent": "#268bd2", "hover": "#073642",
-        "code_bg": "#073642", "code_fg": "#dc322f",
-        "quote_border": "#b58900", "quote_fg": "#93a1a1", "th_bg": "#073642",
-        "mermaid_bg": "#002b36",
     },
     "catppuccin-mocha": {
         "label": "Catppuccin Mocha", "dark": True, "pyg": "dracula",
@@ -109,8 +73,7 @@ THEMES = {
 }
 
 THEME_ORDER = [
-    "default", "github", "notion", "solarized-light", "catppuccin-latte",
-    "dracula", "gruvbox", "nord", "solarized-dark", "catppuccin-mocha",
+    "default", "github", "notion", "dracula", "nord", "catppuccin-mocha",
     "one-dark",
 ]
 

@@ -4,7 +4,7 @@
 
 真正的代码在 nibmark/ 包里：
     config.py   路径与常量
-    themes.py   11 套主题 + 界面 QSS
+    themes.py   7 套主题 + 界面 QSS
     render.py   Markdown -> HTML 管线
     highlight.py 源码区语法高亮
     images.py   图片落盘策略（存放位置可配）
