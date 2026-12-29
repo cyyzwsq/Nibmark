@@ -302,6 +302,45 @@ def render_markdown(md_text):
     return sanitize_html(body), _flatten(getattr(md, "toc_tokens", []), [])
 
 
+# 与 Python-Markdown 的 ATX 口径保持一致：`#标题`（无空格）也算标题，
+# 只写 `#` 的空标题同样计入 toc，否则大纲与源码的行号会对不上。
+_ATX_RE = re.compile(r"^ {0,3}(#{1,6})(.*?)\s*#*\s*$")
+_SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)\s*$")
+
+
+def heading_lines(md_text):
+    """扫描 Markdown 标题在源码里的行号（1 起）：[(level, text, line_no)]。
+
+    只认自己实现能可靠判断的形式：ATX（`#`）与 setext（下划 `===` / `---`），
+    跳过围栏代码块与缩进代码，避免把代码里的 `#` 当成标题。
+    返回顺序与 markdown 的 toc 顺序一致，窗口据此把大纲条目对回源码行。
+    """
+    lines = (md_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out = []
+    fence = None
+    for i, raw in enumerate(lines, 1):
+        s = raw.strip()
+        if fence:
+            if s.startswith(fence):
+                fence = None
+            continue
+        if s.startswith("```") or s.startswith("~~~"):
+            fence = s[:3]
+            continue
+        m = _ATX_RE.match(raw)
+        if m:
+            out.append((len(m.group(1)), m.group(2).strip(), i))
+            continue
+        if i >= 2 and _SETEXT_RE.match(raw):
+            prev = lines[i - 2]
+            body = prev.strip()
+            # 上一行得是普通文本：空行、列表、引用、表格、缩进代码都不算
+            if body and not body.startswith(("#", ">", "|", "-", "*", "+", "`")) \
+                    and not prev.startswith("    "):
+                out.append((1 if s[0] == "=" else 2, body, i - 1))
+    return out
+
+
 # ---------- Pygments 样式（按主题缓存） ----------
 _PYG_CACHE = {}
 

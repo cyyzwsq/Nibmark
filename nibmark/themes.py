@@ -152,7 +152,8 @@ def build_qss(t) -> str:
     QListWidget#outline{background:%(panel)s;border:none;color:%(fg)s;outline:none;}
     QListWidget#outline::item{padding:5px 8px;border-radius:5px;margin:1px 5px;}
     QListWidget#outline::item:hover{background:%(hover)s;}
-    QListWidget#outline::item:selected{background:%(accent)s;color:%(bg)s;}
+    /* 当前章节是"跟随"状态，用轻底色＋强调色文字，避免整块色条随打字乱跳 */
+    QListWidget#outline::item:selected{background:%(hover)s;color:%(accent)s;}
     QTreeWidget#searchTree{background:%(panel)s;border:none;color:%(sub)s;
              outline:none;font-size:12px;}
     QTreeWidget#searchTree::item{padding:4px 2px;border-radius:5px;}

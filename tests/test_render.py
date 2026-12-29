@@ -2,6 +2,7 @@ import unittest
 
 from nibmark.render import (
     _code_html,
+    heading_lines,
     inline_katex_css,
     render_markdown,
     sanitize_html,
@@ -185,6 +186,41 @@ class StandaloneExportTests(unittest.TestCase):
         body, _ = render_markdown("正文")
         with self.assertRaises(OSError):
             standalone_page_html(body, THEMES["default"], libs_dir="no-such-dir")
+
+
+class HeadingLineTests(unittest.TestCase):
+    """大纲跳源码依赖 heading_lines 的行号，必须与 toc 一一对上。"""
+
+    def test_atx_headings_report_source_lines(self):
+        src = "# 一级\n\n正文\n\n## 二级\n\n### 三级\n"
+        self.assertEqual(
+            [(lv, t, ln) for lv, t, ln in heading_lines(src)],
+            [(1, "一级", 1), (2, "二级", 5), (3, "三级", 7)],
+        )
+
+    def test_fenced_and_indented_code_are_skipped(self):
+        fence = chr(96) * 3
+        src = (f"# 真标题\n\n{fence}bash\n# 注释不是标题\n{fence}\n\n"
+               "    # 缩进代码也不是\n")
+        self.assertEqual([t for _, t, _ in heading_lines(src)], ["真标题"])
+
+    def test_setext_headings_are_counted(self):
+        src = "大标题\n===\n\n小标题\n---\n\n正文\n"
+        self.assertEqual([(lv, t) for lv, t, _ in heading_lines(src)],
+                         [(1, "大标题"), (2, "小标题")])
+
+    def test_trailing_hashes_and_empty_heading(self):
+        src = "## 带井号 ##\n\n#\n\n#正常\n"
+        self.assertEqual([t for _, t, _ in heading_lines(src)],
+                         ["带井号", "", "正常"])
+
+    def test_line_numbers_match_toc_order_for_sample(self):
+        src = ("# 一\n\n## 一甲\n\n正文\n\n## 一乙\n\n正文\n\n"
+               "# 二\n\n### 二甲\n\n正文\n")
+        _, toc = render_markdown(src)
+        heads = heading_lines(src)
+        self.assertEqual(len(heads), len(toc))
+        self.assertEqual([t for _, t, _ in heads], [t for _, t, _ in toc])
 
 
 if __name__ == "__main__":
