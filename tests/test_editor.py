@@ -1,0 +1,278 @@
+# -*- coding: utf-8 -*-
+"""离屏验证编辑器列表续号、多行前缀 / 缩进与自定义主题解析（不需要 WebEngine 窗口）。"""
+import os
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtCore import (  # noqa: E402
+    QEvent,
+    QFileSystemWatcher,  # noqa: E402
+    Qt,
+)
+from PyQt6.QtGui import QKeyEvent, QTextCursor  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QLineEdit  # noqa: E402
+
+from nibmark.files import write_text_file  # noqa: E402
+from nibmark.window import NibmarkWindow, _Editor  # noqa: E402 必须先于 QApplication 导入
+
+
+def _return_event():
+    return QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return,
+                     Qt.KeyboardModifier.NoModifier)
+
+
+class EditorBehaviorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.e = _Editor(None)
+        self.stub = types.SimpleNamespace(editor=self.e, _cursor=self.e.textCursor)
+        self.stub._line_prefix = types.MethodType(NibmarkWindow._line_prefix, self.stub)
+        self.stub.fmt_ordered_list = types.MethodType(
+            NibmarkWindow.fmt_ordered_list, self.stub)
+        self.stub.fmt_h2 = types.MethodType(NibmarkWindow.fmt_h2, self.stub)
+        self.stub.fmt_quote = types.MethodType(NibmarkWindow.fmt_quote, self.stub)
+        self.stub.fmt_paragraph = types.MethodType(NibmarkWindow.fmt_paragraph, self.stub)
+
+    def _cursor_end(self):
+        c = self.e.textCursor()
+        c.movePosition(QTextCursor.MoveOperation.End)
+        self.e.setTextCursor(c)
+
+    def test_ordered_list_auto_increments_on_real_return_key(self):
+        self.e.setPlainText("1. 第一项\n2. 第二项")
+        self._cursor_end()
+        self.e.keyPressEvent(_return_event())
+        self.assertEqual(self.e.toPlainText(), "1. 第一项\n2. 第二项\n3. ")
+
+    def test_bullet_and_quote_continuation_and_empty_exit(self):
+        self.e.setPlainText("- 苹果")
+        self._cursor_end()
+        self.e.keyPressEvent(_return_event())
+        self.assertEqual(self.e.toPlainText(), "- 苹果\n- ")
+        self.e.keyPressEvent(_return_event())  # 空列表项回车退出
+        self.assertEqual(self.e.toPlainText(), "- 苹果\n")
+
+        self.e.setPlainText("> 引用")
+        self._cursor_end()
+        self.e.keyPressEvent(_return_event())
+        self.assertEqual(self.e.toPlainText(), "> 引用\n> ")
+
+    def test_enter_in_middle_of_item_splits_tail_without_duplicating(self):
+        text = "1. 第一项\n2. 第二项"
+        self.e.setPlainText(text)
+        # 放在第 2 行「第」字前面
+        second_start = len("1. 第一项") + 1
+        c = self.e.textCursor()
+        c.setPosition(second_start + 4)
+        self.e.setTextCursor(c)
+        self.e.keyPressEvent(_return_event())
+        self.assertEqual(self.e.toPlainText(), "1. 第一项\n2. 第\n3. 二项")
+
+    def test_multiline_format_commands_keep_line_breaks(self):
+        self.e.setPlainText("a\nb\nc")
+        self.e.selectAll()
+        self.stub.fmt_h2()
+        self.assertEqual(self.e.toPlainText(), "## a\n## b\n## c")
+
+        self.e.selectAll()
+        self.stub.fmt_h2()  # 再按一次取消前缀
+        self.assertEqual(self.e.toPlainText(), "a\nb\nc")
+
+        self.e.selectAll()
+        self.stub.fmt_ordered_list()
+        self.assertEqual(self.e.toPlainText(), "1. a\n2. b\n3. c")
+
+        self.e.selectAll()
+        self.stub.fmt_quote()
+        self.assertEqual(self.e.toPlainText(), "> a\n> b\n> c")
+
+    def test_indent_and_unindent_selected_lines(self):
+        self.e.setPlainText("a\n  b\nc")
+        self.e.selectAll()
+        self.assertTrue(self.e._indent_selected_lines(4))
+        self.assertEqual(self.e.toPlainText(), "    a\n      b\n    c")
+        self.assertTrue(self.e._indent_selected_lines(-4))
+        self.assertEqual(self.e.toPlainText(), "a\n  b\nc")
+
+    def test_tab_key_indents_multiline_selection(self):
+        # selectedText() 用 U+2029 分段，之前用 "\n" 判断导致整个选区被替换成一个 Tab
+        self.e.setPlainText("a\nb")
+        self.e.selectAll()
+        self.e.keyPressEvent(QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Tab, Qt.KeyboardModifier.NoModifier, "\t"))
+        self.assertEqual(self.e.toPlainText(), "    a\n    b")
+        self.e.selectAll()
+        self.e.keyPressEvent(QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier))
+        self.assertEqual(self.e.toPlainText(), "a\nb")
+
+    def test_ordered_list_toggles_off_when_pressed_again(self):
+        self.e.setPlainText("a\nb")
+        self.e.selectAll()
+        self.stub.fmt_ordered_list()
+        self.assertEqual(self.e.toPlainText(), "1. a\n2. b")
+        self.e.selectAll()
+        self.stub.fmt_ordered_list()
+        self.assertEqual(self.e.toPlainText(), "a\nb")
+
+    def test_paragraph_format_strips_prefix_on_every_selected_line(self):
+        self.e.setPlainText("## a\n## b\n普通")
+        self.e.selectAll()
+        self.stub.fmt_paragraph()
+        self.assertEqual(self.e.toPlainText(), "a\nb\n普通")
+
+
+class ReplaceLogicTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _replace_one(self, editor_text, needle, replacement, select_text, case=False):
+        from PyQt6.QtWidgets import QCheckBox
+        editor = _Editor(None)
+        editor.setPlainText(editor_text)
+        find_edit = QLineEdit(needle)
+        replace_edit = QLineEdit(replacement)
+        case_box = QCheckBox()
+        case_box.setChecked(case)
+
+        cur = editor.textCursor()
+        idx = editor_text.index(select_text)
+        cur.setPosition(idx)
+        cur.setPosition(idx + len(select_text), QTextCursor.MoveMode.KeepAnchor)
+        editor.setTextCursor(cur)
+
+        stub = types.SimpleNamespace(
+            find_edit=find_edit, replace_edit=replace_edit, case_box=case_box,
+            editor=editor,
+        )
+        stub._cursor = editor.textCursor
+        stub._find = lambda backward=False: True
+        NibmarkWindow.replace_one(stub)
+        return editor.toPlainText()
+
+    def test_replace_one_case_insensitive_matches_different_case(self):
+        got = self._replace_one("Foo and foo", "foo", "bar", "Foo", case=False)
+        self.assertEqual(got, "bar and foo")
+
+    def test_replace_one_case_sensitive_does_not_replace_wrong_case(self):
+        got = self._replace_one("Foo and foo", "foo", "bar", "Foo", case=True)
+        self.assertEqual(got, "Foo and foo")
+
+
+class CustomThemeParsingTests(unittest.TestCase):
+    def test_accent_and_rgb_background_parsed(self):
+        t = NibmarkWindow._make_custom_theme(
+            "t", ":root{--accent:#a78bfa} body{background-color:rgb(30, 30, 30);color:#eeeeee;}")
+        self.assertEqual(t["accent"], "#a78bfa")
+        self.assertTrue(t["dark"])
+
+    def test_css_variable_fallback_when_body_has_no_color(self):
+        t = NibmarkWindow._make_custom_theme(
+            "t", ":root{--bg-color:#0d1117;--text-color:#c9d1d9;--accent:#58a6ff;}")
+        self.assertEqual(t["bg"], "#0d1117")
+        self.assertEqual(t["fg"], "#c9d1d9")
+        self.assertEqual(t["accent"], "#58a6ff")
+        self.assertTrue(t["dark"])
+
+
+class ExternalChangeGuardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.p = Path(tempfile.mkdtemp()) / "note.md"
+        write_text_file(self.p, "初始内容")
+        self.watcher = QFileSystemWatcher()
+        self.reload_calls = []
+
+        def fake_reload():
+            self.reload_calls.append(True)
+
+        self.stub = types.SimpleNamespace(
+            current_file=str(self.p), _disk_mtime=self.p.stat().st_mtime_ns,
+            _dirty=False, _fs_watcher=self.watcher,
+            _reload_from_disk=fake_reload,
+        )
+
+    def tearDown(self):
+        self.watcher.removePaths(self.watcher.files())
+
+    def test_overwrite_guard_allows_save_when_mtime_unchanged(self):
+        fn = NibmarkWindow._confirm_overwrite_external
+        with patch("nibmark.window.QMessageBox.question") as q:
+            self.assertTrue(fn(self.stub, str(self.p)))
+            q.assert_not_called()
+
+    def test_overwrite_guard_asks_and_respects_cancel(self):
+        from PyQt6.QtWidgets import QMessageBox
+        # 模拟外部程序改了文件
+        self.p.write_bytes("外部改动".encode("utf-8"))
+        import os as _os
+        _os.utime(self.p, ns=(self._disk_mtime_ns() + 10_000_000,) * 2)
+        fn = NibmarkWindow._confirm_overwrite_external
+        with patch("nibmark.window.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Cancel):
+            self.assertFalse(fn(self.stub, str(self.p)))
+        with patch("nibmark.window.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Save):
+            self.assertTrue(fn(self.stub, str(self.p)))
+
+    def _disk_mtime_ns(self):
+        return self.stub._disk_mtime
+
+    def test_clean_buffer_auto_reloads_on_external_mtime_change(self):
+        # 模拟原子替换文件（会触发 QFileSystemWatcher 移除原监听路径）
+        tmp = self.p.with_suffix(".tmp")
+        tmp.write_text("外部新版本", encoding="utf-8")
+        import os as _os
+        _os.replace(tmp, self.p)
+        _os.utime(self.p, ns=(self._disk_mtime_ns() + 10_000_000,) * 2)
+
+        # 监听父目录；即使监听被清空，检查后也会重新挂上
+        NibmarkWindow._check_external_change(self.stub)
+        self.assertEqual(self.reload_calls, [True])
+        self.assertIn(str(self.p.parent), self.watcher.directories())
+
+
+class PreviewLinkRoutingTests(unittest.TestCase):
+    def test_external_link_with_fragment_goes_to_browser(self):
+        from nibmark.window import classify_preview_link
+        self.assertEqual(
+            classify_preview_link("https", True, False, True, ""), ("external", ""))
+
+    def test_in_page_anchor_scrolls(self):
+        from nibmark.window import classify_preview_link
+        self.assertEqual(classify_preview_link("", True, False, True, ""), ("anchor", ""))
+
+    def test_local_doc_link_opens_in_editor(self):
+        from nibmark.window import classify_preview_link
+        p = Path(tempfile.mkdtemp()) / "note.md"
+        p.write_text("# x", encoding="utf-8")
+        self.assertEqual(
+            classify_preview_link("file", False, True, True, str(p)), ("open_doc", str(p)))
+
+    def test_missing_local_doc_is_blocked(self):
+        from nibmark.window import classify_preview_link
+        missing = str(Path(tempfile.mkdtemp()) / "gone.md")
+        self.assertEqual(
+            classify_preview_link("file", False, True, True, missing), ("block", ""))
+
+    def test_internal_reload_allowed_but_javascript_blocked(self):
+        from nibmark.window import classify_preview_link
+        self.assertEqual(classify_preview_link("about", False, False, False, ""), ("allow", ""))
+        self.assertEqual(
+            classify_preview_link("javascript", False, False, True, ""), ("block", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

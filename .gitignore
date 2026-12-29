@@ -18,3 +18,6 @@ dist/
 
 .pytest_cache/
 .ruff_cache/
+
+# 安装包产物（体积大，不纳入版本库）
+installer/

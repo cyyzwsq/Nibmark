@@ -1,0 +1,25 @@
+# 开发期工具配置（不参与打包，也不影响 `python main.py`）
+#
+#   python -m unittest discover -s tests     # 跑测试
+#   pytest                                    # 或这样跑
+#   ruff check .                              # 静态检查（可选）
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+extend-exclude = ["build", "dist", "libs", "themes", "installer", "__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = [
+    "E501",   # 长行由人工把握，主题 QSS 里本来就长
+    "N802",   # Qt 虚函数必须保持驼峰命名
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]

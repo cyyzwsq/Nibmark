@@ -1,0 +1,75 @@
+# -*- coding: utf-8 -*-
+"""文本读写：BOM、编码回退、原子写入。"""
+import tempfile
+import unittest
+from pathlib import Path
+
+from nibmark.files import add_recent, read_text_file, write_text_file
+
+
+class RecentListTests(unittest.TestCase):
+    def test_add_recent_moves_to_front_and_dedupes(self):
+        got = add_recent([r"D:\a.md", r"D:\b.md"], r"D:\b.md", limit=10)
+        self.assertEqual(got, [r"D:\b.md", r"D:\a.md"])
+
+    def test_add_recent_respects_limit(self):
+        items = [f"p{i}.md" for i in range(10)]
+        got = add_recent(items, "new.md", limit=10)
+        self.assertEqual(len(got), 10)
+        self.assertEqual(got[0], "new.md")
+        self.assertNotIn("p9.md", got)
+
+    def test_add_recent_normalizes_relative_paths(self):
+        got = add_recent([r"sub\a.md"], r".\sub\a.md", limit=10)
+        self.assertEqual(len(got), 1)
+
+
+class ReadTextTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+
+    def _write_bytes(self, data):
+        p = self.root / "a.md"
+        p.write_bytes(data)
+        return p
+
+    def test_utf8_without_bom(self):
+        p = self._write_bytes("# 标题".encode("utf-8"))
+        self.assertEqual(read_text_file(p), "# 标题")
+
+    def test_utf8_bom_stripped_so_heading_not_broken(self):
+        p = self._write_bytes(b"\xef\xbb\xbf" + "# 标题".encode("utf-8"))
+        self.assertEqual(read_text_file(p), "# 标题")
+
+    def test_utf16_le_bom(self):
+        p = self._write_bytes("# 标题".encode("utf-16"))  # utf-16 编码自带 BOM
+        self.assertEqual(read_text_file(p), "# 标题")
+
+    def test_gbk_fallback_without_replacement_chars(self):
+        text = "中文笔记：正文内容"
+        p = self._write_bytes(text.encode("gbk"))
+        got = read_text_file(p)
+        self.assertEqual(got, text)
+        self.assertNotIn("\ufffd", got)
+
+    def test_undecodable_binary_raises_instead_of_mojibake(self):
+        # 含大量无效序列的字节，UTF-8 与 GB18030 都解不开
+        p = self._write_bytes(b"\x81\x30\xff\xfe\xfe\x80\x81")
+        with self.assertRaises(UnicodeDecodeError):
+            read_text_file(p)
+
+
+class AtomicWriteTests(unittest.TestCase):
+    def test_write_and_overwrite_utf8_no_leftover_tmp(self):
+        root = Path(tempfile.mkdtemp())
+        p = root / "note.md"
+        write_text_file(p, "第一版\n")
+        self.assertEqual(read_text_file(p), "第一版\n")
+        self.assertEqual(p.read_bytes(), "第一版\n".encode("utf-8"))
+        write_text_file(p, "第二版")
+        self.assertEqual(read_text_file(p), "第二版")
+        self.assertEqual(list(root.iterdir()), [p])
+
+
+if __name__ == "__main__":
+    unittest.main()

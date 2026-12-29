@@ -76,7 +76,7 @@ from .config import (
     __version__,
 )
 from .files import add_recent, read_text_file, write_text_file
-from .images import MODE_CUSTOM, MODE_DOC_ASSETS, copy_file, save_bytes
+from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
 from .render import HAS_PYGMENTS, page_html, render_markdown, resolve_assets
 from .sample import SAMPLE_DOC
 from .settings_dialog import SettingsDialog
@@ -156,7 +156,8 @@ class _Editor(QPlainTextEdit):
             if key == Qt.Key.Key_Backtab or (mods & Qt.KeyboardModifier.ShiftModifier):
                 if self._indent_selected_lines(-4):
                     return
-            elif cur.hasSelection() and "\n" in cur.selectedText():
+            elif cur.hasSelection():
+                # Qt 的 selectedText() 用 U+2029 分段，不能靠 "\n" 判断是否多行
                 if self._indent_selected_lines(4):
                     return
         super().keyPressEvent(event)
@@ -227,6 +228,32 @@ class _Editor(QPlainTextEdit):
         return True
 
 
+_DOC_SUFFIXES = (".md", ".markdown", ".mdown", ".txt")
+
+
+def classify_preview_link(scheme, has_fragment, is_local_file, link_clicked, local_path):
+    """分类预览页里的链接点击，返回 (动作, 目标)。
+
+    动作：allow（放行加载）/ anchor（页内锚点滚动）/ external（系统浏览器打开）/
+    open_local（用系统程序打开本地文件）/ open_doc（编辑器内打开文档）/ block（拦截）。
+    外链优先于页内锚点判断，否则带 #section 的 http(s) 链接会被当成页内锚点吞掉。
+    """
+    if not link_clicked:
+        # setHtml / 内部重载只可能来自本地或空白页，其余一律拦截
+        return ("allow", "") if scheme in ("", "about", "data", "file") else ("block", "")
+    if scheme in ("http", "https"):
+        return ("external", "")
+    if has_fragment:
+        return ("anchor", "")
+    if is_local_file or scheme == "file":
+        if local_path and Path(local_path).suffix.lower() in _DOC_SUFFIXES:
+            if Path(local_path).is_file():
+                return ("open_doc", local_path)
+            return ("block", "")
+        return ("open_local", "")
+    return ("block", "")
+
+
 class _PreviewPage(QWebEnginePage):
     """拦截预览页导航：页内锚点平滑滚动、外链交给浏览器、md 链接交给编辑器。"""
 
@@ -241,27 +268,21 @@ class _PreviewPage(QWebEnginePage):
         if not is_main_frame:
             return True
         link_clicked = nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked
-        if link_clicked and url.hasFragment():
-            # 有 fragment 先尝试页内锚点滚动，避免预览页整页跳走
+        action, target = classify_preview_link(
+            url.scheme(), url.hasFragment(), url.isLocalFile(), link_clicked, url.toLocalFile())
+        if action == "allow":
+            return True
+        if action == "anchor":
             js = ("(function(){var el=document.getElementById(%s);"
                   "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});"
                   "return true;}return false;})()" % json.dumps(url.fragment()))
             self._owner.preview.page().runJavaScript(js)
-            return False
-        if not link_clicked:
-            # setHtml / 内部重载只可能来自本地或空白页，其余一律拦截
-            return url.scheme() in ("", "about", "data", "file")
-        if url.scheme() in ("http", "https"):
+        elif action == "external":
             QDesktopServices.openUrl(url)
-            return False
-        if url.isLocalFile() or url.scheme() == "file":
-            local = url.toLocalFile()
-            p = Path(local)
-            if p.suffix.lower() in (".md", ".markdown", ".mdown", ".txt"):
-                if p.is_file():
-                    self._owner.load_path(str(p))
-            else:
-                QDesktopServices.openUrl(url)
+        elif action == "open_local":
+            QDesktopServices.openUrl(url)
+        elif action == "open_doc":
+            self._owner.load_path(target)
         return False
 
 
@@ -1081,8 +1102,13 @@ class NibmarkWindow(QMainWindow):
         def strip(line):
             return re.sub(r"^(\s*)(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)?", r"\1", line, count=1)
 
-        already = (not numbered) and all(
-            (doc.findBlockByNumber(n).text().startswith(prefix) for n in range(first_n, last_n + 1))
+        def has_prefix(text):
+            if numbered:
+                return re.match(r"^\s*\d+[.)]\s+", text) is not None
+            return text.startswith(prefix)
+
+        already = all(
+            has_prefix(doc.findBlockByNumber(n).text()) for n in range(first_n, last_n + 1)
         )
         cur.beginEditBlock()
         for i, n in enumerate(range(first_n, last_n + 1), 1):
@@ -1157,13 +1183,26 @@ class NibmarkWindow(QMainWindow):
 
     def fmt_paragraph(self):
         cur = self._cursor()
-        blk = cur.block()
-        raw = blk.text()
-        c = QTextCursor(self.editor.document())
-        c.setPosition(blk.position(), QTextCursor.MoveMode.MoveAnchor)
-        c.setPosition(blk.position() + len(raw), QTextCursor.MoveMode.KeepAnchor)
-        c.insertText(re.sub(r"^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)", "", raw, count=1))
-        self.editor.setTextCursor(c)
+        start, end = cur.selectionStart(), cur.selectionEnd()
+        doc = self.editor.document()
+        first_n = doc.findBlock(start).blockNumber()
+        last_n = doc.findBlock(max(start, end - 1)).blockNumber() if end > start else first_n
+        cur.beginEditBlock()
+        for n in range(first_n, last_n + 1):
+            blk = doc.findBlockByNumber(n)
+            if not blk.isValid():
+                continue
+            raw = blk.text()
+            new_text = re.sub(
+                r"^(\s*)(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)", r"\1", raw, count=1)
+            if new_text == raw:
+                continue
+            c = QTextCursor(doc)
+            c.setPosition(blk.position(), QTextCursor.MoveMode.MoveAnchor)
+            c.setPosition(blk.position() + len(raw), QTextCursor.MoveMode.KeepAnchor)
+            c.insertText(new_text)
+        cur.endEditBlock()
+        self.editor.setTextCursor(cur)
 
     # ------------------------------------------------------------ 查找替换
     def open_find(self):
@@ -1323,8 +1362,8 @@ class NibmarkWindow(QMainWindow):
         self.editor.textCursor().insertText(f"[{text}]({link})")
 
     def _adjust_link_for_unsaved(self, path, link):
-        """未保存文档时相对路径没有参照目录，退用绝对 posix 路径保证能显示。"""
-        return link if self.current_file else Path(path).as_posix()
+        """未保存文档时相对路径没有参照目录，退用绝对路径保证能显示。"""
+        return link if self.current_file else absolute_link(path)
 
     def _insert_mime(self, mime):
         if mime.hasImage():

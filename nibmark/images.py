@@ -62,6 +62,23 @@ def unique_name(folder: Path, naming: str, ext: str, original: str = "") -> str:
     return name
 
 
+def absolute_link(image_path) -> str:
+    """绝对链接写成根路径形式 `/D:/x.png`（保留百分号编码）。
+
+    Windows 盘符路径 `D:/x.png` 会被浏览器解析成 scheme 为 `d:` 的 URL，
+    预览里就裂图；写成 `/D:/x.png` 后由页面的 file 基址解析回本地文件，
+    同时能通过 HTML 清洗的 scheme 白名单。
+    """
+    try:
+        uri = Path(image_path).resolve().as_uri()     # file:///D:/x.png
+    except (OSError, ValueError):
+        return Path(image_path).as_posix()
+    prefix = "file:///"
+    if uri.startswith(prefix):
+        return "/" + uri[len(prefix):]
+    return Path(image_path).as_posix()
+
+
 def link_for(image_path, doc_path) -> str:
     """写进 Markdown 的链接：能相对就相对，跨盘符则用绝对路径。"""
     img = Path(image_path)
@@ -69,7 +86,7 @@ def link_for(image_path, doc_path) -> str:
         rel = os.path.relpath(img, Path(doc_path).parent)
         return Path(rel).as_posix()
     except ValueError:            # Windows 跨盘
-        return img.as_posix()
+        return absolute_link(img)
 
 
 def save_bytes(data: bytes, ext: str, doc_path, mode: str, custom_dir: str,
