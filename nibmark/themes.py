@@ -175,6 +175,10 @@ def build_qss(t) -> str:
     QStatusBar QLabel{color:%(sub)s;font-size:11px;padding:2px 10px;}
     QLabel#statusPos{color:%(fg)s;}
     QLabel#statusTheme{color:%(accent)s;font-weight:600;}
+    QToolButton#saveState{background:transparent;border:none;color:%(sub)s;
+             font-size:11px;padding:2px 8px;border-radius:5px;}
+    QToolButton#saveState:hover{background:%(hover)s;color:%(fg)s;}
+    QToolButton#saveState[state="dirty"]{color:%(accent)s;font-weight:600;}
     QSplitter::handle{background:%(bg)s;}
     QSplitter::handle:horizontal{border-left:1px solid %(line)s;}
     QSplitter::handle:vertical{border-top:1px solid %(line)s;}

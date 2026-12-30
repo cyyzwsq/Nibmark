@@ -2,11 +2,13 @@
 """应用入口：建 QApplication、开主窗口、处理命令行里的文件路径。"""
 import sys
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from .config import APP_NAME, RES_DIR, SETTINGS_ORG, __version__
 from .errors import install_excepthook, log_path
+from .single import InstanceServer, notify_running_instance, resolve_target
 from .window import NibmarkWindow
 
 
@@ -26,6 +28,23 @@ def _show_crash(text):
     box.exec()
 
 
+def _raise_window(win):
+    state = win.windowState()
+    win.setWindowState(state & ~Qt.WindowState.WindowMinimized
+                       | Qt.WindowState.WindowActive)
+    win.show()
+    win.raise_()
+    win.activateWindow()
+
+
+def _handoff(win, argv, cwd):
+    """已有窗口收到第二个进程的消息：打开它的文件，并把自己拿到前台。"""
+    target = resolve_target(argv, cwd)
+    if target:
+        win.open_startup_target(target)
+    _raise_window(win)
+
+
 def main():
     # 先装钩子：窗口版 exe 没有控制台，异常必须自己写到文件里
     install_excepthook()
@@ -41,16 +60,26 @@ def main():
         app.setWindowIcon(QIcon(sys.executable))
 
     install_excepthook(_show_crash)
-    win = NibmarkWindow()
-    win.show()
 
     # 支持「打开方式」与拖到图标上：exe / main.py 后面跟文件或目录
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
+
+    # 已经有窗口在跑：把文件交给它，自己直接退出，避免两个进程改同一份文件
+    if notify_running_instance(args):
+        return 0
+
+    win = NibmarkWindow()
+    win.show()
+
+    server = InstanceServer()
+    server.messageReceived.connect(lambda argv, cwd: _handoff(win, argv, cwd))
+    server.start()
+
     if args:
         win.open_startup_target(args[0])
 
-    sys.exit(app.exec())
+    return app.exec()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

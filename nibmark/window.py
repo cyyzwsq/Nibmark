@@ -1102,10 +1102,18 @@ class NibmarkWindow(QMainWindow):
         hv.addWidget(top, 1)
         self.setCentralWidget(holder)
 
+        # 保存状态：点一下就能存，长文档不用去翻菜单
+        self.save_state = QToolButton()
+        self.save_state.setObjectName("saveState")
+        self.save_state.setAutoRaise(True)
+        self.save_state.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_state.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.save_state.clicked.connect(self.save_file)
+        self.statusBar().addPermanentWidget(self.save_state)
+
         self.pos_label = QLabel("行 1，列 1")
         self.pos_label.setObjectName("statusPos")
         self.statusBar().addPermanentWidget(self.pos_label)
-
         self.status_label = QLabel("")          # 字数与阅读时长
         self.status_label.setObjectName("statusCount")
         self.statusBar().addPermanentWidget(self.status_label)
@@ -1114,6 +1122,7 @@ class NibmarkWindow(QMainWindow):
         self.theme_label.setObjectName("statusTheme")
         self.statusBar().addPermanentWidget(self.theme_label)
         self._update_cursor_status()
+        self._refresh_save_state()
 
     def _act(self, menu, text, slot, shortcut=None, checkable=False, checked=False):
         act = QAction(text, self)
@@ -2249,9 +2258,32 @@ class NibmarkWindow(QMainWindow):
         self._dirty = flag
         self._update_title()
 
+    def _refresh_save_state(self):
+        """状态栏上的保存状态：脏了就点亮，点一下直接存。"""
+        btn = getattr(self, "save_state", None)
+        if btn is None:
+            return
+        if self._dirty:
+            text, state = "未保存 · 点此保存", "dirty"
+            tip = "有未保存的修改，点击保存（Ctrl+S）"
+        elif self.current_file:
+            text, state = "已保存", "saved"
+            tip = f"已保存：{self.current_file}"
+        else:
+            text, state = "尚未保存 · 点此保存", "untitled"
+            tip = "还没有文件名，点击选择保存位置（Ctrl+S）"
+        if btn.text() != text:
+            btn.setText(text)
+        btn.setToolTip(tip)
+        if btn.property("state") != state:
+            btn.setProperty("state", state)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
     def _update_title(self):
         name = Path(self.current_file).name if self.current_file else "未命名.md"
         self.setWindowTitle(("● " if self._dirty else "") + f"{name} - {APP_NAME}")
+        self._refresh_save_state()
 
     def _on_outline_row_changed(self, row):
         """键盘 / 点击改变选中行时跳转；程序内同步高亮已用 blockSignals 屏蔽。"""

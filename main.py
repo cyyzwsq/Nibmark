@@ -12,6 +12,7 @@
     recovery.py 未保存草稿快照
     errors.py   日志与异常兜底
     settings_dialog.py  设置对话框
+    single.py   单实例交接（第二次启动把文件交给已开窗口）
     window.py   主窗口
     app.py      QApplication 装配
 """
@@ -23,4 +24,4 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nibmark.app import main
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
