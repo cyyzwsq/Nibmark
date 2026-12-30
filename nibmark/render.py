@@ -376,6 +376,9 @@ h2{font-size:1.5em;padding-bottom:.22em;border-bottom:1px solid var(--line);}
 h3{font-size:1.26em;}p{margin:.6em 0;}
 a{color:var(--accent);text-decoration:none;}a:hover{text-decoration:underline;}
 ul,ol{padding-left:1.6em;margin:.5em 0;}li{margin:.2em 0;}
+li.nib-task{list-style:none;}
+li.nib-task>input.nib-task{margin:0 8px 0 0;vertical-align:-2px;
+  width:14px;height:14px;accent-color:var(--accent);cursor:pointer;}
 blockquote{margin:.8em 0;padding:.2em 0 .2em 16px;
            border-left:3px solid var(--quote-border);color:var(--quote-fg);}
 table{border-collapse:collapse;width:100%;margin:1em 0;font-size:.94em;display:block;overflow-x:auto;}
@@ -441,6 +444,7 @@ _INIT_JS = """
   function runAll() {
     var mySeq = ++seq;
     window.__nib.renderDone = false;
+    enhanceTasks();
     renderMath(document);
     var jobs = [];
     if (document.fonts && document.fonts.ready) jobs.push(document.fonts.ready);
@@ -518,6 +522,69 @@ _INIT_JS = """
     }
     return null;
   }
+
+  // 任务清单：把 "- [ ]" 变成可点的复选框，点击时回报给 Python 改源码
+  function firstTextNode(root) {
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        if (!node.nodeValue || !node.nodeValue.replace(/\\s/g, ''))
+          return NodeFilter.FILTER_REJECT;
+        var p = node.parentElement;
+        while (p && p !== root) {
+          if (p.tagName === 'UL' || p.tagName === 'OL')
+            return NodeFilter.FILTER_REJECT;
+          p = p.parentElement;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    return walker.nextNode();
+  }
+  function taskText(li) {
+    var clone = li.cloneNode(true);
+    var subs = clone.querySelectorAll('ul,ol');
+    for (var i = 0; i < subs.length; i++) subs[i].remove();
+    return (clone.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+  }
+  function enhanceTasks() {
+    if (!ENABLE_GOTO) return;
+    var items = document.querySelectorAll('article li');
+    for (var i = 0; i < items.length; i++) {
+      var li = items[i];
+      if (li.classList.contains('nib-task')) continue;
+      var node = firstTextNode(li);
+      if (!node) continue;
+      var m = /^\\s*\\[([ xX])\\]\\s+/.exec(node.nodeValue || '');
+      if (!m) continue;
+      var checked = m[1].toLowerCase() === 'x';
+      node.nodeValue = node.nodeValue.slice(m[0].length);
+      var box = document.createElement('input');
+      box.type = 'checkbox';
+      box.className = 'nib-task';
+      box.checked = checked;
+      box.setAttribute('data-nib-text', taskText(li));
+      li.insertBefore(box, li.firstChild);
+      li.classList.add('nib-task');
+    }
+  }
+
+  // 复选框比「点哪跳哪」优先：截住点击，交给 Python 勾选 / 取消
+  document.addEventListener('click', function (ev) {
+    var box = ev.target;
+    if (!box || !box.classList || !box.classList.contains('nib-task')) return;
+    // 只截断跳转，不拦截默认动作：复选框照常翻转，checked 即用户想要的新状态
+    ev.stopPropagation();
+    var total = Math.max(1, document.documentElement.scrollHeight);
+    var ratio = Math.min(1, Math.max(0, (window.scrollY + ev.clientY) / total));
+    try {
+      console.log('__nib_task:' + JSON.stringify({
+        text: box.getAttribute('data-nib-text') || '',
+        checked: !!box.checked,
+        ratio: ratio
+      }));
+    } catch (e) { /* 忽略 */ }
+  }, true);
+
   document.addEventListener('click', function (ev) {
     if (!ENABLE_GOTO) return;
     if (ev.defaultPrevented || ev.button !== 0) return;

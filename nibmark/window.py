@@ -124,7 +124,7 @@ from .files import (
 )
 from .highlight import MarkdownHighlighter
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
-from .locate import SourceIndex
+from .locate import SourceIndex, match_task, task_lines
 from .recovery import (
     clear_draft,
     draft_cursor,
@@ -587,6 +587,14 @@ class _PreviewPage(QWebEnginePage):
             except (ValueError, TypeError):
                 return
             self._owner._on_preview_goto(payload)
+            return
+        # 预览里点了任务复选框：回写源码里的 [ ] / [x]
+        if message and message.startswith("__nib_task:"):
+            try:
+                payload = json.loads(message.split(":", 1)[1])
+            except (ValueError, TypeError):
+                return
+            self._owner._on_preview_task(payload)
             return
         super().javaScriptConsoleMessage(level, message, line, source)
 
@@ -2357,6 +2365,31 @@ class NibmarkWindow(QMainWindow):
         self.editor.centerCursor()
         self._sync_outline_selection()
         self.statusBar().showMessage(f"已定位到第 {int(line) + 1} 行", 1800)
+
+    def _on_preview_task(self, payload):
+        """预览里点了任务复选框：把源码对应行的 `[ ]` / `[x]` 改成新状态。"""
+        if not isinstance(payload, dict) or not getattr(self, "_page_ready", False):
+            return
+        try:
+            ratio = float(payload.get("ratio") or 0.0)
+        except (TypeError, ValueError):
+            ratio = 0.0
+        task = match_task(task_lines(self.current_text()),
+                          payload.get("text") or "", ratio)
+        if task is None:
+            self.statusBar().showMessage("没找到这条任务对应的源码行", 2500)
+            return
+        block = self.editor.document().findBlockByNumber(task.line)
+        if not block.isValid():
+            return
+        want = bool(payload.get("checked"))
+        cur = QTextCursor(self.editor.document())
+        pos = block.position() + task.col
+        cur.setPosition(pos)
+        cur.setPosition(pos + 1, QTextCursor.MoveMode.KeepAnchor)
+        cur.insertText("x" if want else " ")
+        self._sync_guard = time.monotonic()
+        self.statusBar().showMessage("已勾选" if want else "已取消勾选", 1600)
 
     def _outline_block_map(self, toc):
         """按标题顺序给出每个标题的源码块号；口径对不上时全给 None（宁可不跳）。"""

@@ -2,7 +2,7 @@
 import re
 import unittest
 
-from nibmark.locate import SourceIndex, normalize
+from nibmark.locate import SourceIndex, match_task, normalize, plain_text, task_lines
 from nibmark.render import render_markdown
 
 
@@ -88,6 +88,77 @@ class RenderRoundTripTests(unittest.TestCase):
         for (level, title, _anchor), (hlevel, htext, line) in zip(toc, heads):
             self.assertEqual((level, title), (hlevel, htext))
             self.assertEqual(idx.find(title), line - 1)
+
+
+class TaskLineTests(unittest.TestCase):
+    DOC = (
+        "# 清单\n"                 # 0
+        "\n"                       # 1
+        "- [ ] 买牛奶\n"            # 2
+        "- [x] 写周报\n"            # 3
+        "1. [ ] 交稿\n"              # 4
+        "  - [X] 子任务\n"           # 5
+        "- 普通列表项\n"             # 6
+        "\n"                       # 7
+        "```md\n"                  # 8
+        "- [ ] 代码块里的示例\n"      # 9
+        "```\n"                    # 10
+        "- [ ] 最后一条\n"           # 11
+    )
+
+    def test_collects_only_task_items(self):
+        tasks = task_lines(self.DOC)
+        self.assertEqual([t.line for t in tasks], [2, 3, 4, 5, 11])
+
+    def test_checked_states(self):
+        tasks = task_lines(self.DOC)
+        self.assertEqual([t.checked for t in tasks], [False, True, False, True, False])
+
+    def test_marker_column_points_at_state_char(self):
+        tasks = task_lines(self.DOC)
+        self.assertEqual(self.DOC.split("\n")[2][tasks[0].col], " ")
+        self.assertEqual(self.DOC.split("\n")[3][tasks[1].col], "x")
+        self.assertEqual(self.DOC.split("\n")[5][tasks[3].col], "X")
+
+    def test_text_excludes_marker(self):
+        tasks = task_lines(self.DOC)
+        self.assertEqual(tasks[0].text, "买牛奶")
+
+    def test_crlf(self):
+        tasks = task_lines("- [ ] 甲\r\n- [x] 乙\r\n")
+        self.assertEqual([t.line for t in tasks], [0, 1])
+
+
+class MatchTaskTests(unittest.TestCase):
+    DOC = (
+        "- [ ] 重复的任务\n"
+        "- [ ] 另一件事\n"
+        "- [ ] 重复的任务\n"
+    )
+
+    def test_exact_match_by_text(self):
+        tasks = task_lines(self.DOC)
+        hit = match_task(tasks, "另一件事", 0.0)
+        self.assertEqual(hit.line, 1)
+
+    def test_duplicates_choose_nearest_ratio(self):
+        tasks = task_lines(self.DOC)
+        self.assertEqual(match_task(tasks, "重复的任务", 0.9).line, 2)
+        self.assertEqual(match_task(tasks, "重复的任务", 0.0).line, 0)
+
+    def test_markup_in_source_is_ignored(self):
+        tasks = task_lines("- [ ] 带**强调**的条目\n")
+        self.assertIsNotNone(match_task(tasks, "带强调的条目", 0.0))
+        self.assertIsNotNone(match_task(tasks, "带**强调**的条目", 0.0))
+
+    def test_no_match_returns_none(self):
+        tasks = task_lines(self.DOC)
+        self.assertIsNone(match_task(tasks, "不存在", 0.5))
+        self.assertIsNone(match_task(tasks, "", 0.5))
+        self.assertIsNone(match_task([], "任何", 0.5))
+
+    def test_plain_text_strips_links_and_emphasis(self):
+        self.assertEqual(plain_text("看[文档](a.md)里的**重点**"), "看文档里的重点")
 
 
 if __name__ == "__main__":

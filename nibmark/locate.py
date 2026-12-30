@@ -8,6 +8,7 @@
 3. 多处命中时取离点击位置（页面高度比例）最近的一处，重复段落不会跳到文首。
 """
 import re
+from collections import namedtuple
 
 _WS_RE = re.compile(r"\s+")
 _MARKUP = frozenset("*_`~")
@@ -81,3 +82,68 @@ class SourceIndex:
             out.append(pos)
             pos = hay.find(needle, pos + 1)
         return out
+
+
+# ---------------------------------------------------------------- 任务清单
+
+TaskLine = namedtuple("TaskLine", "line checked text col")
+
+_TASK_LINE_RE = re.compile(r"^(\s*)(?:[-*+]|\d{1,3}[.)])\s+\[([ xX])\]\s*(.*)$")
+_LINK_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_TAG_RE = re.compile(r"<[^>]+>")
+_BARE_RE = re.compile(r"[*_`~]")
+
+
+def task_lines(md_text):
+    """扫出所有 `- [ ]` / `1. [x]` 行：行号、是否勾选、文字、勾选框所在列。
+
+    围栏代码块里的示例不当作任务；列号用来在源码里精准替换那一个字符。
+    """
+    tasks = []
+    fence = ""
+    text = (md_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    for no, line in enumerate(text.split("\n")):
+        stripped = line.lstrip()
+        if fence:
+            if stripped.startswith(fence):
+                fence = ""
+            continue
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            fence = stripped[:3]
+            continue
+        m = _TASK_LINE_RE.match(line)
+        if not m:
+            continue
+        tasks.append(TaskLine(no, m.group(2).lower() == "x", m.group(3),
+                              m.start(2)))
+    return tasks
+
+
+def plain_text(text):
+    """去掉行内标记与链接语法，压掉空白，只留可比较的文字。"""
+    t = _LINK_RE.sub(r"\1", text or "")
+    t = _TAG_RE.sub("", t)
+    t = _BARE_RE.sub("", t)
+    return normalize(t)
+
+
+def match_task(tasks, text, ratio=0.0):
+    """按文字找任务行；同一句出现多次时取离点击高度最近的一条。"""
+    needle = plain_text(text)
+    if not needle or not tasks:
+        return None
+    try:
+        ratio = max(0.0, min(1.0, float(ratio or 0.0)))
+    except (TypeError, ValueError):
+        ratio = 0.0
+    total = max(1, max(t.line for t in tasks))
+    target = ratio * total
+    exact = [t for t in tasks if plain_text(t.text) == needle]
+    if exact:
+        return min(exact, key=lambda t: abs(t.line - target))
+    for size in _PREFIX_SIZES:
+        part = needle[:size]
+        hits = [t for t in tasks if plain_text(t.text).startswith(part)]
+        if hits:
+            return min(hits, key=lambda t: abs(t.line - target))
+    return None
