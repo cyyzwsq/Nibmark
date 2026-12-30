@@ -91,6 +91,7 @@ from .config import (
     KEY_IMAGE_NAMING,
     KEY_LINE_NUMBERS,
     KEY_SYNTAX_HL,
+    KEY_TARGET_WORDS,
     KEY_THEME,
     KEY_TOOLBAR,
     KEY_WORD_WRAP,
@@ -98,6 +99,7 @@ from .config import (
     RES_DIR,
     SETTINGS_APP,
     SETTINGS_ORG,
+    TARGET_WORDS_MAX,
     THEME_DIR,
     WORK_DIR,
     ZOOM_MAX,
@@ -848,6 +850,7 @@ class NibmarkWindow(QMainWindow):
         self.word_wrap = self._load_flag(KEY_WORD_WRAP, True)
         self.syntax_highlight = self._load_flag(KEY_SYNTAX_HL, True)
         self.line_numbers = self._load_flag(KEY_LINE_NUMBERS, True)
+        self.target_words = self._load_target_words()
         self.format_bar_visible = self._load_flag(KEY_TOOLBAR, True)
         self.focus_mode = False
         self._focus_prev = None
@@ -1757,7 +1760,8 @@ class NibmarkWindow(QMainWindow):
                              autosave=self.autosave_seconds,
                              font_size=self.font_size, word_wrap=self.word_wrap,
                              syntax_highlight=self.syntax_highlight,
-                             line_numbers=self.line_numbers)
+                             line_numbers=self.line_numbers,
+                             target_words=self.target_words)
         if not dlg.exec():
             return
         mode, folder, naming = dlg.image_settings()
@@ -1768,6 +1772,7 @@ class NibmarkWindow(QMainWindow):
         self.word_wrap = editor["word_wrap"]
         self.syntax_highlight = editor["syntax_highlight"]
         self.line_numbers = editor["line_numbers"]
+        self.target_words = editor["target_words"]
         self.settings.setValue(KEY_IMAGE_MODE, mode)
         self.settings.setValue(KEY_IMAGE_DIR, folder)
         self.settings.setValue(KEY_IMAGE_NAMING, naming)
@@ -1776,9 +1781,11 @@ class NibmarkWindow(QMainWindow):
         self.settings.setValue(KEY_WORD_WRAP, self.word_wrap)
         self.settings.setValue(KEY_SYNTAX_HL, self.syntax_highlight)
         self.settings.setValue(KEY_LINE_NUMBERS, self.line_numbers)
+        self.settings.setValue(KEY_TARGET_WORDS, self.target_words)
         self.settings.sync()
         self._apply_autosave_interval()
         self.apply_editor_options()
+        self._refresh_status(self.current_text())
         for attr, value in (("act_wrap", self.word_wrap),
                             ("act_line_numbers", self.line_numbers)):
             act = getattr(self, attr, None)
@@ -1846,6 +1853,13 @@ class NibmarkWindow(QMainWindow):
         if isinstance(raw, bool):
             return raw
         return str(raw).strip().lower() not in ("false", "0", "no", "off", "")
+
+    def _load_target_words(self):
+        try:
+            value = int(self.settings.value(KEY_TARGET_WORDS, 0))
+        except (TypeError, ValueError):
+            value = 0
+        return max(0, min(TARGET_WORDS_MAX, value))
 
     def _load_font_size(self):
         try:
@@ -2491,13 +2505,25 @@ class NibmarkWindow(QMainWindow):
         chars = len(text) - sum(text.count(c) for c in " \t\r\n\u3000\f\v")
         words = len(re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", text))
         minutes = max(1, round(chars / 400)) if chars else 0
-        self.status_label.setText(
-            f"{chars:,} 字 · 约 {minutes} 分钟" if chars else "0 字")
+        goal = max(0, getattr(self, "target_words", 0))
+        parts = []
+        if goal:
+            pct = min(999, round(chars * 100 / goal))
+            parts.append(f"{chars:,} / {goal:,} 字 · {pct}%")
+        elif chars:
+            parts.append(f"{chars:,} 字")
+        else:
+            parts.append("0 字")
+        if chars and not goal:
+            parts.append(f"约 {minutes} 分钟")
+        self.status_label.setText(" · ".join(parts))
         tech = [
             f"{words} 词",
             "Pygments" if HAS_PYGMENTS else "代码不高亮",
             "离线资源" if self.assets["offline"] else "CDN 资源",
         ]
+        if goal:
+            tech.insert(1, f"写作目标 {goal:,} 字，已完成 {min(999, round(chars * 100 / goal))}%")
         self.status_label.setToolTip(" · ".join(tech))
         theme = self.current_theme()
         self.theme_label.setText(theme["label"])

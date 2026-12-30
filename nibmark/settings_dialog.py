@@ -23,7 +23,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .config import DEFAULT_FONT_SIZE, FONT_SIZE_MAX, FONT_SIZE_MIN
+from .config import (
+    DEFAULT_FONT_SIZE,
+    FONT_SIZE_MAX,
+    FONT_SIZE_MIN,
+    TARGET_WORDS_MAX,
+)
 from .images import (
     MODE_CUSTOM,
     MODE_DOC_ASSETS,
@@ -40,7 +45,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None, mode=MODE_DOC_ASSETS, folder="",
                  naming=NAMING_UUID, autosave=30,
                  font_size=DEFAULT_FONT_SIZE, word_wrap=True, syntax_highlight=True,
-                 line_numbers=True):
+                 line_numbers=True, target_words=0):
         super().__init__(parent)
         self.setWindowTitle("设置")
         self.setMinimumWidth(560)
@@ -52,7 +57,8 @@ class SettingsDialog(QDialog):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(
-            self._build_editor_tab(font_size, word_wrap, syntax_highlight, line_numbers),
+            self._build_editor_tab(font_size, word_wrap, syntax_highlight,
+                                   line_numbers, target_words),
             "编辑器")
         self.tabs.addTab(
             self._build_image_tab(mode, folder, naming, autosave), "图片与保存")
@@ -70,7 +76,8 @@ class SettingsDialog(QDialog):
         self._sync_enabled()
 
     # ---------------------------------------------------------------- 编辑器页
-    def _build_editor_tab(self, font_size, word_wrap, syntax_highlight, line_numbers):
+    def _build_editor_tab(self, font_size, word_wrap, syntax_highlight, line_numbers,
+                          target_words=0):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(14, 14, 14, 12)
@@ -107,6 +114,24 @@ class SettingsDialog(QDialog):
         self.lineno_check.setChecked(bool(line_numbers))
         layout.addWidget(self.lineno_check)
         layout.addWidget(self._tip("行号栏随字号一起缩放；当前行用主题色的浅底色标出来。"))
+
+        target_row = QHBoxLayout()
+        target_row.setContentsMargins(0, 6, 0, 0)
+        target_row.addWidget(QLabel("写作目标"))
+        self.target_spin = QSpinBox()
+        self.target_spin.setRange(0, TARGET_WORDS_MAX)
+        self.target_spin.setSingleStep(100)
+        self.target_spin.setSuffix(" 字")
+        try:
+            target = int(target_words)
+        except (TypeError, ValueError):
+            target = 0
+        self.target_spin.setValue(max(0, min(TARGET_WORDS_MAX, target)))
+        target_row.addWidget(self.target_spin)
+        target_row.addStretch(1)
+        layout.addLayout(target_row)
+        layout.addWidget(self._tip("0 表示不设目标；设了以后状态栏显示「已写 / 目标 · 百分比」。"
+                                   "目标按不含空格的字数计算，只影响显示，不写进 Markdown 文件。"))
 
         layout.addStretch(1)
         return page
@@ -235,6 +260,7 @@ class SettingsDialog(QDialog):
         self.wrap_check.setChecked(True)
         self.syntax_check.setChecked(True)
         self.lineno_check.setChecked(True)
+        self.target_spin.setValue(0)
         self._sync_enabled()
 
     # ---------------------------------------------------------------- 结果
@@ -256,4 +282,5 @@ class SettingsDialog(QDialog):
             "word_wrap": self.wrap_check.isChecked(),
             "syntax_highlight": self.syntax_check.isChecked(),
             "line_numbers": self.lineno_check.isChecked(),
+            "target_words": self.target_spin.value(),
         }

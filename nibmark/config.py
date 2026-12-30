@@ -66,11 +66,13 @@ KEY_FONT_SIZE = "editor/font_size"      # 编辑器基准字号（pt）
 KEY_WORD_WRAP = "editor/wrap"           # 自动换行
 KEY_SYNTAX_HL = "editor/syntax"         # Markdown 语法高亮
 KEY_LINE_NUMBERS = "editor/line_numbers"  # 行号栏 + 当前行底色
+KEY_TARGET_WORDS = "editor/target_words"  # 写作目标字数：0 表示不设目标
 KEY_TOOLBAR = "ui/toolbar"              # 格式工具条显隐
 KEY_ZOOM = "ui/zoom"                    # 视图缩放（0.7 ~ 2.0）
 
 DEFAULT_FONT_SIZE = 11
 FONT_SIZE_MIN = 9
 FONT_SIZE_MAX = 24
+TARGET_WORDS_MAX = 200000
 ZOOM_MIN = 0.7
 ZOOM_MAX = 2.0

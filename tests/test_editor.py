@@ -342,6 +342,39 @@ class FindRegexTests(unittest.TestCase):
         self.assertFalse(selection_is_full_match(cur, rx))
 
 
+class StatusTargetTests(unittest.TestCase):
+    class _Label:
+        def __init__(self):
+            self.text = ""
+            self.tip = ""
+
+        def setText(self, text):
+            self.text = text
+
+        def setToolTip(self, tip):
+            self.tip = tip
+
+    def _refresh(self, target, text):
+        from nibmark.window import NibmarkWindow
+        w = types.SimpleNamespace(
+            target_words=target, status_label=self._Label(),
+            theme_label=self._Label(), assets={"offline": True},
+            current_theme=lambda: {"label": "Default"})
+        NibmarkWindow._refresh_status(w, text)
+        return w
+
+    def test_target_progress_in_status(self):
+        w = self._refresh(1000, "字" * 250)
+        self.assertIn("250 / 1,000 字 · 25%", w.status_label.text)
+        self.assertIn("写作目标", w.status_label.tip)
+
+    def test_without_target_keeps_minutes(self):
+        w = self._refresh(0, "字" * 800)
+        self.assertIn("800 字", w.status_label.text)
+        self.assertIn("分钟", w.status_label.text)
+        self.assertNotIn("/", w.status_label.text)
+
+
 class AutosaveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -422,6 +455,15 @@ class AutosaveTests(unittest.TestCase):
         self.assertEqual(dlg.autosave_seconds(), 45)
         dlg._reset()
         self.assertEqual(dlg.autosave_seconds(), 30)
+
+    def test_settings_dialog_target_words_roundtrip(self):
+        from nibmark.settings_dialog import SettingsDialog
+        dlg = SettingsDialog(None, target_words=1500)
+        self.assertEqual(dlg.editor_settings()["target_words"], 1500)
+        dlg.target_spin.setValue(0)
+        self.assertEqual(dlg.editor_settings()["target_words"], 0)
+        dlg._reset()
+        self.assertEqual(dlg.editor_settings()["target_words"], 0)
 
 
 class _FakeBar:
