@@ -646,21 +646,30 @@ _PAGE = """<!DOCTYPE html>
 """
 
 
-def theme_css(theme, highlight_extra=""):
+def theme_css(theme, highlight_extra="", content_width=None):
     base = (_VARS % theme) + _COMMON_CSS + "\n/* pygments */\n" + pygments_css(theme["pyg"])
     if theme.get("css_content"):
         base += "\n/* custom theme css */\n" + theme["css_content"]
     if highlight_extra:
         base += "\n/* custom highlight css */\n" + highlight_extra
+    if content_width is not None:
+        try:
+            width = int(content_width)
+        except (TypeError, ValueError):
+            width = None
+        if width is not None:
+            # 只改屏幕阅读宽度；@media print 里的 max-width:none 必须保持不变
+            rule = "none" if width <= 0 else "%dpx" % width
+            base += "\n@media screen{article{max-width:%s;}}" % rule
     return base
 
 
-def page_html(body, theme, assets, highlight_extra=""):
+def page_html(body, theme, assets, highlight_extra="", content_width=None):
     return _PAGE % {
         "katex_css": assets["katex_css"],
         "katex_js": assets["katex_js"],
         "mermaid_js": assets["mermaid_js"],
-        "css": theme_css(theme, highlight_extra),
+        "css": theme_css(theme, highlight_extra, content_width),
         "body": body,
         "init_js": _INIT_JS % {"dark": "true" if theme["dark"] else "false",
                                "goto": "true"},

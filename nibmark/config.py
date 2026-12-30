@@ -69,6 +69,7 @@ KEY_LINE_NUMBERS = "editor/line_numbers"  # 行号栏 + 当前行底色
 KEY_TARGET_WORDS = "editor/target_words"  # 写作目标字数：0 表示不设目标
 KEY_TOOLBAR = "ui/toolbar"              # 格式工具条显隐
 KEY_ZOOM = "ui/zoom"                    # 视图缩放（0.7 ~ 2.0）
+KEY_PREVIEW_WIDTH = "ui/preview_width"  # 预览正文最大宽度（px）：0 表示铺满
 
 DEFAULT_FONT_SIZE = 11
 FONT_SIZE_MIN = 9
@@ -76,3 +77,8 @@ FONT_SIZE_MAX = 24
 TARGET_WORDS_MAX = 200000
 ZOOM_MIN = 0.7
 ZOOM_MAX = 2.0
+PREVIEW_WIDTH_DEFAULT = 820
+PREVIEW_WIDTH_MIN = 520
+PREVIEW_WIDTH_MAX = 1400
+# 预置档位：窄适合长文逐句读，铺满适合宽屏看大表格
+PREVIEW_WIDTH_OPTIONS = (("窄", 680), ("标准", 820), ("宽", 980), ("铺满", 0))

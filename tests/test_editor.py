@@ -465,6 +465,34 @@ class AutosaveTests(unittest.TestCase):
         dlg._reset()
         self.assertEqual(dlg.editor_settings()["target_words"], 0)
 
+    def test_settings_dialog_appearance_roundtrip(self):
+        from nibmark.settings_dialog import SettingsDialog
+        themes = [("default", "默认", False), ("nord", "Nord", False),
+                  ("极客黑", "极客黑", True)]
+        dlg = SettingsDialog(None, theme="极客黑", themes=themes,
+                             preview_width=980)
+        appearance = dlg.appearance_settings()
+        self.assertEqual(appearance["theme"], "极客黑")
+        self.assertEqual(appearance["preview_width"], 980)
+        self.assertIn("自定义", dlg.theme_combo.currentText())
+        self.assertIn("980", dlg.width_note.text())
+
+        idx = dlg.width_combo.findData(0)
+        dlg.width_combo.setCurrentIndex(idx)
+        self.assertEqual(dlg.appearance_settings()["preview_width"], 0)
+        self.assertIn("铺满", dlg.width_note.text())
+
+        dlg._reset()
+        appearance = dlg.appearance_settings()
+        self.assertEqual(appearance["theme"], "default")
+        self.assertEqual(appearance["preview_width"], 820)
+
+    def test_settings_dialog_keeps_unknown_width(self):
+        from nibmark.settings_dialog import SettingsDialog
+        dlg = SettingsDialog(None, preview_width=720)
+        self.assertEqual(dlg.appearance_settings()["preview_width"], 720)
+        self.assertIn("720", dlg.width_combo.currentText())
+
 
 class _FakeBar:
     def __init__(self, maximum=200, value=0):

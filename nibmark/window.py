@@ -91,12 +91,16 @@ from .config import (
     KEY_IMAGE_MODE,
     KEY_IMAGE_NAMING,
     KEY_LINE_NUMBERS,
+    KEY_PREVIEW_WIDTH,
     KEY_SYNTAX_HL,
     KEY_TARGET_WORDS,
     KEY_THEME,
     KEY_TOOLBAR,
     KEY_WORD_WRAP,
     KEY_ZOOM,
+    PREVIEW_WIDTH_DEFAULT,
+    PREVIEW_WIDTH_MAX,
+    PREVIEW_WIDTH_MIN,
     RES_DIR,
     SETTINGS_APP,
     SETTINGS_ORG,
@@ -862,6 +866,7 @@ class NibmarkWindow(QMainWindow):
         self.focus_mode = False
         self._focus_prev = None
         self.zoom = self._load_zoom()
+        self.preview_width = self._load_preview_width()
 
         self.assets = resolve_assets()
         self.custom_themes = {}
@@ -1862,7 +1867,13 @@ class NibmarkWindow(QMainWindow):
                              font_size=self.font_size, word_wrap=self.word_wrap,
                              syntax_highlight=self.syntax_highlight,
                              line_numbers=self.line_numbers,
-                             target_words=self.target_words)
+                             target_words=self.target_words,
+                             theme=self.theme_name,
+                             themes=[(key,
+                                      self.all_themes().get(key, {}).get("label", key),
+                                      key not in THEMES)
+                                     for key in self.theme_keys()],
+                             preview_width=self.preview_width)
         if not dlg.exec():
             return
         mode, folder, naming = dlg.image_settings()
@@ -1874,6 +1885,8 @@ class NibmarkWindow(QMainWindow):
         self.syntax_highlight = editor["syntax_highlight"]
         self.line_numbers = editor["line_numbers"]
         self.target_words = editor["target_words"]
+        appearance = dlg.appearance_settings()
+        self.preview_width = appearance["preview_width"]
         self.settings.setValue(KEY_IMAGE_MODE, mode)
         self.settings.setValue(KEY_IMAGE_DIR, folder)
         self.settings.setValue(KEY_IMAGE_NAMING, naming)
@@ -1883,9 +1896,14 @@ class NibmarkWindow(QMainWindow):
         self.settings.setValue(KEY_SYNTAX_HL, self.syntax_highlight)
         self.settings.setValue(KEY_LINE_NUMBERS, self.line_numbers)
         self.settings.setValue(KEY_TARGET_WORDS, self.target_words)
+        self.settings.setValue(KEY_PREVIEW_WIDTH, self.preview_width)
         self.settings.sync()
         self._apply_autosave_interval()
         self.apply_editor_options()
+        if appearance["theme"] != self.theme_name:
+            self.set_theme(appearance["theme"])
+        else:
+            self.render_now(force=True)
         self._refresh_status(self.current_text())
         for attr, value in (("act_wrap", self.word_wrap),
                             ("act_line_numbers", self.line_numbers)):
@@ -1894,10 +1912,12 @@ class NibmarkWindow(QMainWindow):
                 act.blockSignals(True)
                 act.setChecked(value)
                 act.blockSignals(False)
+        width_text = "铺满" if self.preview_width <= 0 else f"{self.preview_width} px"
         self.statusBar().showMessage(
             f"图片位置：{self.image_location_text()}"
             f" · 自动保存：{self._autosave_text()}"
-            f" · 字号：{self.font_size} pt", 3500)
+            f" · 字号：{self.font_size} pt"
+            f" · 预览宽度：{width_text}", 3500)
 
     def image_location_text(self):
         if self.image_mode == "custom":
@@ -1975,6 +1995,17 @@ class NibmarkWindow(QMainWindow):
         except (TypeError, ValueError):
             value = 1.0
         return max(ZOOM_MIN, min(ZOOM_MAX, round(value, 2)))
+
+    def _load_preview_width(self):
+        try:
+            value = int(self.settings.value(KEY_PREVIEW_WIDTH, PREVIEW_WIDTH_DEFAULT))
+        except (TypeError, ValueError):
+            value = PREVIEW_WIDTH_DEFAULT
+        if value == 0:
+            return 0                      # 铺满
+        if value < 0:
+            return PREVIEW_WIDTH_DEFAULT
+        return max(PREVIEW_WIDTH_MIN, min(PREVIEW_WIDTH_MAX, value))
 
     def _scaled_font(self):
         font = QFont("Consolas")
@@ -2301,10 +2332,11 @@ class NibmarkWindow(QMainWindow):
         return self.highlight_css.get("default", "")
 
     def _page_signature(self):
-        """主题 / 自定义主题内容 / 基址 / 自定义代码配色 —— 任一项变化都必须整页重载。"""
+        """主题 / 自定义主题内容 / 基址 / 代码配色 / 预览宽度 —— 变化都要整页重载。"""
         return (self.theme_name, self._base_url().toString(),
                 self.current_theme().get("css_content", ""),
-                self.highlight_css_for(self.theme_name))
+                self.highlight_css_for(self.theme_name),
+                self.preview_width)
 
     def render_preview(self):
         text = self.current_text()
@@ -2329,7 +2361,8 @@ class NibmarkWindow(QMainWindow):
         self._page_ready = False
         self._pending_html = page_html(
             body, self.current_theme(), self.assets,
-            self.highlight_css_for(self.theme_name))
+            self.highlight_css_for(self.theme_name),
+            content_width=self.preview_width)
         self._reload_page()
 
     def _on_incremental(self, ok):

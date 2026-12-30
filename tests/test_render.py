@@ -4,6 +4,7 @@ from nibmark.render import (
     _code_html,
     heading_lines,
     inline_katex_css,
+    page_html,
     render_markdown,
     sanitize_html,
     standalone_page_html,
@@ -158,6 +159,36 @@ class RegressionPipelineTests(unittest.TestCase):
         hits_before = _code_html.cache_info().hits
         render_markdown(src + "\n\n改了别的段落")
         self.assertGreater(_code_html.cache_info().hits, hits_before)
+
+
+class PreviewWidthTests(unittest.TestCase):
+    """预览宽度只改屏幕版心，不能影响打印 / 导出。"""
+
+    def setUp(self):
+        self.assets = {"katex_css": "k.css", "katex_js": "k.js",
+                       "mermaid_js": "m.js"}
+
+    def _html(self, width):
+        return page_html("<p>x</p>", THEMES["default"], self.assets,
+                         content_width=width)
+
+    def test_screen_width_override(self):
+        html = self._html(680)
+        self.assertIn("@media screen{article{max-width:680px;}}", html)
+        self.assertIn("@media print", html)
+
+    def test_full_width_uses_none(self):
+        html = self._html(0)
+        self.assertIn("@media screen{article{max-width:none;}}", html)
+
+    def test_default_has_no_width_override(self):
+        html = page_html("<p>x</p>", THEMES["default"], self.assets)
+        self.assertNotIn("@media screen{article{max-width:", html)
+
+    def test_invalid_width_is_ignored(self):
+        html = page_html("<p>x</p>", THEMES["default"], self.assets,
+                         content_width="wide")
+        self.assertNotIn("@media screen{article{max-width:", html)
 
 
 class StandaloneExportTests(unittest.TestCase):

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""偏好设置对话框：编辑器排版 + 图片与自动保存两页。"""
+"""偏好设置对话框：外观 + 编辑器 + 图片与保存三页。"""
 import os
 from pathlib import Path
 
@@ -27,6 +27,10 @@ from .config import (
     DEFAULT_FONT_SIZE,
     FONT_SIZE_MAX,
     FONT_SIZE_MIN,
+    PREVIEW_WIDTH_DEFAULT,
+    PREVIEW_WIDTH_MAX,
+    PREVIEW_WIDTH_MIN,
+    PREVIEW_WIDTH_OPTIONS,
     TARGET_WORDS_MAX,
 )
 from .images import (
@@ -45,7 +49,8 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None, mode=MODE_DOC_ASSETS, folder="",
                  naming=NAMING_UUID, autosave=30,
                  font_size=DEFAULT_FONT_SIZE, word_wrap=True, syntax_highlight=True,
-                 line_numbers=True, target_words=0):
+                 line_numbers=True, target_words=0,
+                 theme="default", themes=(), preview_width=PREVIEW_WIDTH_DEFAULT):
         super().__init__(parent)
         self.setWindowTitle("设置")
         self.setMinimumWidth(560)
@@ -56,6 +61,8 @@ class SettingsDialog(QDialog):
         root.setSpacing(10)
 
         self.tabs = QTabWidget()
+        self.tabs.addTab(
+            self._build_appearance_tab(theme, themes, preview_width), "外观")
         self.tabs.addTab(
             self._build_editor_tab(font_size, word_wrap, syntax_highlight,
                                    line_numbers, target_words),
@@ -74,6 +81,83 @@ class SettingsDialog(QDialog):
         root.addWidget(box)
 
         self._sync_enabled()
+
+    # ---------------------------------------------------------------- 外观页
+    def _build_appearance_tab(self, theme, themes, preview_width):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(14, 14, 14, 12)
+        layout.setSpacing(8)
+
+        layout.addWidget(self._tip("这些选项只影响屏幕上看稿的观感，"
+                                   "不会改动 Markdown，也不改变导出的 PDF / HTML / Word。"))
+
+        theme_row = QHBoxLayout()
+        theme_row.setContentsMargins(0, 6, 0, 0)
+        theme_row.addWidget(QLabel("主题"))
+        self.theme_combo = QComboBox()
+        self.theme_combo.setMinimumWidth(240)
+        self.theme_combo.setMaximumWidth(380)
+        entries = list(themes) or [("default", "默认", False)]
+        for key, label, custom in entries:
+            self.theme_combo.addItem(label + ("  ·自定义" if custom else ""), key)
+            self.theme_combo.setItemData(self.theme_combo.count() - 1,
+                                         f"主题标识：{key}",
+                                         Qt.ItemDataRole.ToolTipRole)
+        idx = self.theme_combo.findData(theme)
+        self.theme_combo.setCurrentIndex(max(idx, 0))
+        theme_row.addWidget(self.theme_combo)
+        theme_row.addStretch(1)
+        layout.addLayout(theme_row)
+        layout.addWidget(self._tip("与菜单栏右上角的主题下拉同步；"
+                                   "自定义主题会标「自定义」，可先「刷新主题列表」再打开设置。"))
+
+        width_row = QHBoxLayout()
+        width_row.setContentsMargins(0, 8, 0, 0)
+        width_row.addWidget(QLabel("预览宽度"))
+        self.width_combo = QComboBox()
+        self.width_combo.setMinimumWidth(180)
+        for label, value in PREVIEW_WIDTH_OPTIONS:
+            text = "铺满（随窗口）" if value <= 0 else f"{label}（{value} px）"
+            self.width_combo.addItem(text, value)
+        try:
+            width = int(preview_width)
+        except (TypeError, ValueError):
+            width = PREVIEW_WIDTH_DEFAULT
+        width = max(PREVIEW_WIDTH_MIN, min(PREVIEW_WIDTH_MAX, width))
+        idx = self.width_combo.findData(width)
+        if idx < 0:
+            # 兼容旧配置或手工改过的值：留一个自定义档，不悄悄改掉
+            self.width_combo.addItem(f"自定义（{width} px）", width)
+            idx = self.width_combo.count() - 1
+        self.width_combo.setCurrentIndex(idx)
+        width_row.addWidget(self.width_combo)
+        width_row.addStretch(1)
+        layout.addLayout(width_row)
+
+        self.width_note = QLabel("")
+        self.width_note.setObjectName("hintLabel")
+        self.width_note.setWordWrap(True)
+        layout.addWidget(self.width_note)
+        self.width_combo.currentIndexChanged.connect(self._sync_width_note)
+        self._sync_width_note()
+
+        layout.addStretch(1)
+        return page
+
+    def _sync_width_note(self):
+        value = self.width_combo.currentData()
+        try:
+            width = int(value)
+        except (TypeError, ValueError):
+            width = PREVIEW_WIDTH_DEFAULT
+        if width <= 0:
+            text = "正文铺满预览区，适合宽屏对照大表格或长代码；行太长时眼睛容易跑行。"
+        else:
+            chars = max(1, width // 16)
+            text = (f"当前版心 {width} px，约 {chars} 个汉字一行；"
+                    "中文长文一般 35～60 字最舒服。窗口变窄时仍会自动收窄，不会溢出。")
+        self.width_note.setText(text)
 
     # ---------------------------------------------------------------- 编辑器页
     def _build_editor_tab(self, font_size, word_wrap, syntax_highlight, line_numbers,
@@ -251,6 +335,13 @@ class SettingsDialog(QDialog):
             self.folder_edit.setText(str(Path(d)))
 
     def _reset(self):
+        idx = self.theme_combo.findData("default")
+        if idx >= 0:
+            self.theme_combo.setCurrentIndex(idx)
+        idx = self.width_combo.findData(PREVIEW_WIDTH_DEFAULT)
+        if idx >= 0:
+            self.width_combo.setCurrentIndex(idx)
+        self._sync_width_note()
         self._radios[MODE_DOC_ASSETS].setChecked(True)
         self.folder_edit.clear()
         self.naming_combo.setCurrentIndex(0)
@@ -284,3 +375,11 @@ class SettingsDialog(QDialog):
             "line_numbers": self.lineno_check.isChecked(),
             "target_words": self.target_spin.value(),
         }
+
+    def appearance_settings(self):
+        theme = self.theme_combo.currentData() or "default"
+        try:
+            width = int(self.width_combo.currentData())
+        except (TypeError, ValueError):
+            width = PREVIEW_WIDTH_DEFAULT
+        return {"theme": theme, "preview_width": width}
