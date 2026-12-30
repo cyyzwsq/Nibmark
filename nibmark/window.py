@@ -158,6 +158,8 @@ from .settings_dialog import SettingsDialog
 from .themes import THEME_ORDER, THEMES, absolutize_css_urls, blended, build_qss, is_dark_color
 from .treeinfo import matches as tree_matches
 from .treeinfo import normalize_needle, relative_crumb
+from .typography import check_typography
+from .typography_dialog import TypographyDialog
 
 # 窗口几何 / 分栏 / 面板显隐（QSettings 键）
 KEY_UI_GEOMETRY = "ui/geometry"
@@ -874,6 +876,7 @@ class NibmarkWindow(QMainWindow):
         self._pending_pdf = None
         self._recovering = False
         self._skip_draft_prompt = False
+        self._typography_dialog = None
 
         THEME_DIR.mkdir(parents=True, exist_ok=True)
         HIGHLIGHT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1316,6 +1319,8 @@ class NibmarkWindow(QMainWindow):
         act.setShortcuts([QKeySequence("Shift+F3"), QKeySequence("Ctrl+Shift+G")])
         m.addSeparator()
         self._act(m, "在文件夹中搜索", self.open_search, "Ctrl+Shift+F")
+        m.addSeparator()
+        self._act(m, "中文排版检查", self.open_typography_check, "F7")
 
         # ---- 格式 ----
         m = mb.addMenu("格式(&O)")
@@ -1584,6 +1589,46 @@ class NibmarkWindow(QMainWindow):
     def _collapse_tree(self):
         self.file_tree.collapseAll()
         self._refresh_file_page_state()
+
+    def open_typography_check(self):
+        """中文排版检查：列问题清单，双击跳源码，不自动改稿。"""
+        if getattr(self, "focus_mode", False):
+            self._set_focus_mode(False)
+        text = self.current_text()
+        issues = check_typography(text)
+        if self._typography_dialog is None:
+            self._typography_dialog = TypographyDialog(
+                self, on_jump=self._jump_to_typography_issue,
+                on_rescan=self._rescan_typography)
+        self._typography_dialog.set_issues(issues, text.split("\n"))
+        self._typography_dialog.show()
+        self._typography_dialog.raise_()
+        self._typography_dialog.activateWindow()
+        if not issues:
+            self.statusBar().showMessage("排版检查：没发现问题", 2500)
+
+    def _rescan_typography(self):
+        text = self.current_text()
+        issues = check_typography(text)
+        if self._typography_dialog is not None:
+            self._typography_dialog.set_issues(issues, text.split("\n"))
+        self.statusBar().showMessage(
+            f"排版检查：{len(issues)} 处" if issues else "排版检查：没发现问题", 2500)
+
+    def _jump_to_typography_issue(self, line, col):
+        block = self.editor.document().findBlockByNumber(int(line))
+        if not block.isValid():
+            return
+        pos = block.position() + max(0, min(int(col), len(block.text()) - 1))
+        cur = QTextCursor(self.editor.document())
+        cur.setPosition(pos)
+        cur.setPosition(min(pos + 1, block.position() + len(block.text())),
+                        QTextCursor.MoveMode.KeepAnchor)
+        self._sync_guard = time.monotonic()
+        self.editor.setFocus()
+        self.editor.setTextCursor(cur)
+        self.editor.centerCursor()
+        self.statusBar().showMessage(f"已定位到第 {int(line) + 1} 行", 1800)
 
     def open_search(self):
         """侧栏搜索页 + 焦点进输入框；专注模式下先退出专注。"""
