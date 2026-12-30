@@ -604,6 +604,24 @@ _INIT_JS = """
     } catch (e) { /* 忽略 */ }
   }, false);
 
+  // 导出 PDF 前估页数：按 A4 版心（186 × 273 mm）克隆正文量高度，只用于提示
+  function pageEstimate() {
+    var art = document.querySelector('article');
+    if (!art) return 0;
+    var px = 96 / 25.4;
+    var probe = art.cloneNode(true);
+    var ids = probe.querySelectorAll('[id]');
+    for (var i = 0; i < ids.length; i++) ids[i].removeAttribute('id');
+    probe.style.cssText = 'position:absolute;left:-100000px;top:0;width:' +
+      (186 * px) + 'px;max-width:none;margin:0;padding:0;';
+    document.body.appendChild(probe);
+    var height = probe.getBoundingClientRect().height;
+    probe.remove();
+    if (!height) return 0;
+    return Math.max(1, Math.ceil(height / (273 * px)));
+  }
+  window.__nibPageEstimate = pageEstimate;
+
   if (document.readyState === 'loading')
     document.addEventListener('DOMContentLoaded', runAll);
   else runAll();

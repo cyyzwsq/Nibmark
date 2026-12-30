@@ -128,6 +128,7 @@ from .files import (
 from .highlight import MarkdownHighlighter
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
 from .locate import SourceIndex, match_task, task_lines
+from .pdfinfo import page_count
 from .recovery import (
     clear_draft,
     draft_cursor,
@@ -876,6 +877,8 @@ class NibmarkWindow(QMainWindow):
         self._pending_scroll = None
         self._committed = False
         self._pending_pdf = None
+        self._pdf_pages = 0
+        self._pdf_token = 0
         self._recovering = False
         self._skip_draft_prompt = False
         self._typography_dialog = None
@@ -3973,6 +3976,8 @@ class NibmarkWindow(QMainWindow):
             return
         # 页面是异步渲染的：先记下目标，等预览与 Mermaid / 字体真正就绪再打印
         self._pending_pdf = path
+        self._pdf_pages = 0
+        self._pdf_token += 1
         self._pdf_deadline = time.monotonic() + 15.0
         self._pdf_timer.stop()
         self.statusBar().showMessage("正在生成 PDF …", 0)
@@ -3994,9 +3999,30 @@ class NibmarkWindow(QMainWindow):
             return
         if ready or time.monotonic() > self._pdf_deadline:
             self._pdf_timer.stop()
-            self._print_pdf()
+            if ready:
+                # 顺手量一下正文高度，换算成 A4 页数写进状态栏
+                token = self._pdf_token
+                self.preview.page().runJavaScript(
+                    "window.__nibPageEstimate ? window.__nibPageEstimate() : 0",
+                    lambda pages, t=token: self._on_page_estimate(pages, t))
+            else:
+                self._print_pdf()
         elif not self._pdf_timer.isActive():
             self._pdf_timer.start(150)
+
+    def _on_page_estimate(self, pages, token=None):
+        if not self._pending_pdf:
+            return
+        if token is not None and token != self._pdf_token:
+            return
+        try:
+            self._pdf_pages = max(0, int(pages))
+        except (TypeError, ValueError):
+            self._pdf_pages = 0
+        if self._pdf_pages:
+            self.statusBar().showMessage(
+                f"正在生成 PDF（约 {self._pdf_pages} 页）…", 0)
+        self._print_pdf()
 
     def _print_pdf(self):
         self._pdf_timer.stop()
@@ -4013,7 +4039,10 @@ class NibmarkWindow(QMainWindow):
 
     def _on_pdf_written(self, path, ok):
         if ok:
-            self.statusBar().showMessage(f"已导出 PDF：{Path(path).name}", 4000)
+            pages = page_count(path) or self._pdf_pages
+            suffix = f" · 共 {pages} 页" if pages else ""
+            self.statusBar().showMessage(
+                f"已导出 PDF：{Path(path).name}{suffix}", 4000)
         else:
             self.statusBar().clearMessage()
             QMessageBox.warning(self, "导出失败", f"PDF 写入失败：{path}")
