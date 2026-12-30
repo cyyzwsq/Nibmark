@@ -108,6 +108,7 @@ from .config import (
     __version__,
     user_data_dir,
 )
+from .docx_export import write_docx
 from .errors import log_dir
 from .files import (
     add_recent,
@@ -1299,6 +1300,7 @@ class NibmarkWindow(QMainWindow):
         m.addSeparator()
         self._act(m, "导出 PDF…", self.export_pdf, "Ctrl+P")
         self._act(m, "导出 HTML…", self.export_html)
+        self._act(m, "导出 Word…", self.export_word)
         m.addSeparator()
         self._act(m, "打开主题文件夹", self.open_theme_folder)
         m.addSeparator()
@@ -4070,6 +4072,29 @@ class NibmarkWindow(QMainWindow):
             QMessageBox.critical(self, "导出失败", str(e))
             return
         self.statusBar().showMessage("已导出 HTML", 2500)
+
+    def export_word(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出 Word", "output.docx", "Word 文档 (*.docx)")
+        if not path:
+            return
+        if not path.lower().endswith(".docx"):
+            path += ".docx"
+        if not self._confirm_missing_images():
+            return
+        try:
+            stats = write_docx(self.current_text(), path,
+                               self._image_base_dir(), Path(path).stem)
+        except Exception as e:
+            QMessageBox.critical(self, "导出失败", f"Word 写入失败：{e}")
+            return
+        detail = f"{stats.paragraphs} 段"
+        if stats.images:
+            detail += f" · {stats.images} 张图"
+        if stats.tables:
+            detail += f" · {stats.tables} 个表"
+        self.statusBar().showMessage(
+            f"已导出 Word：{Path(path).name} · {detail}", 4000)
 
     # ------------------------------------------------------------ 主题目录
     def _open_folder_in_system(self, folder, title):
