@@ -77,6 +77,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .command_palette import Command, CommandPalette
 from .config import (
     APP_NAME,
     BUILTIN_THEME_DIR,
@@ -177,7 +178,7 @@ SHORTCUT_HELP = [
         ("新建文档", "Ctrl+N"), ("打开", "Ctrl+O"),
         ("打开文件夹", "Ctrl+Shift+E"),
         ("保存", "Ctrl+S"), ("另存为", "Ctrl+Shift+S"),
-        ("导出 PDF", "Ctrl+Shift+P"), ("退出", "Ctrl+Q"),
+        ("导出 PDF", "Ctrl+P"), ("退出", "Ctrl+Q"),
     ]),
     ("编辑", [
         ("撤销 / 重做", "Ctrl+Z / Ctrl+Y"), ("全选", "Ctrl+A"),
@@ -198,6 +199,7 @@ SHORTCUT_HELP = [
     ("视图", [
         ("侧边栏（文件树 / 大纲）", "Ctrl+Shift+1"), ("显示预览", "Ctrl+Shift+2"),
         ("在文件夹中搜索", "Ctrl+Shift+F"),
+        ("命令面板", "Ctrl+Shift+P"),
         ("专注模式", "F8"),
         ("放大 / 缩小", "Ctrl+= / Ctrl+-"), ("实际大小", "Ctrl+Shift+0"),
         ("自动换行", "Alt+Z"),
@@ -877,6 +879,7 @@ class NibmarkWindow(QMainWindow):
         self._recovering = False
         self._skip_draft_prompt = False
         self._typography_dialog = None
+        self._command_palette = None
 
         THEME_DIR.mkdir(parents=True, exist_ok=True)
         HIGHLIGHT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1291,7 +1294,7 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "保存", self.save_file, "Ctrl+S")
         self._act(m, "另存为…", self.save_as_file, "Ctrl+Shift+S")
         m.addSeparator()
-        self._act(m, "导出 PDF…", self.export_pdf, "Ctrl+Shift+P")
+        self._act(m, "导出 PDF…", self.export_pdf, "Ctrl+P")
         self._act(m, "导出 HTML…", self.export_html)
         m.addSeparator()
         self._act(m, "打开主题文件夹", self.open_theme_folder)
@@ -1348,6 +1351,8 @@ class NibmarkWindow(QMainWindow):
 
         # ---- 视图 ----
         m = mb.addMenu("视图(&V)")
+        self._act(m, "命令面板", self.open_command_palette, "Ctrl+Shift+P")
+        m.addSeparator()
         self.act_outline = self._act(m, "侧边栏", self.toggle_outline,
                                      "Ctrl+Shift+1", checkable=True, checked=True)
         self.act_preview = self._act(m, "预览", self.toggle_preview,
@@ -1629,6 +1634,51 @@ class NibmarkWindow(QMainWindow):
         self.editor.setTextCursor(cur)
         self.editor.centerCursor()
         self.statusBar().showMessage(f"已定位到第 {int(line) + 1} 行", 1800)
+
+    def open_command_palette(self):
+        """命令面板：把菜单里的可执行项收进一个搜索框。"""
+        if self._command_palette is None:
+            self._command_palette = CommandPalette(self)
+        self._command_palette.set_commands(self._palette_commands())
+        pal = self._command_palette
+        pal.resize(600, 420)
+        frame = self.frameGeometry()
+        pal.move(max(0, frame.center().x() - pal.width() // 2),
+                 max(0, frame.top() + 70))
+        pal.show()
+        pal.raise_()
+        pal.activateWindow()
+        pal.edit.setFocus()
+
+    def _palette_commands(self):
+        commands = []
+
+        def clean(text):
+            text = (text or "").replace("&", "")
+            text = re.sub(r"\s*\([A-Za-z]\)$", "", text)
+            return re.sub(r"^[\s●✓✔]+", "", text).strip()
+
+        def walk(menu, trail):
+            for act in menu.actions():
+                if act.isSeparator():
+                    continue
+                sub = act.menu()
+                if sub is not None:
+                    label = clean(sub.title())
+                    walk(sub, trail + [label] if label else trail)
+                    continue
+                if not act.isVisible() or not act.isEnabled():
+                    continue
+                title = clean(act.text())
+                if not title or title == "命令面板":
+                    continue
+                commands.append(Command(title, act.shortcut().toString(),
+                                        act.trigger, " / ".join(trail)))
+
+        for top in self.menuBar().actions():
+            if top.menu() is not None:
+                walk(top.menu(), [clean(top.text())])
+        return commands
 
     def open_search(self):
         """侧栏搜索页 + 焦点进输入框；专注模式下先退出专注。"""
