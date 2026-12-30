@@ -506,6 +506,37 @@ _INIT_JS = """
     });
   }, { passive: true });
 
+  // 点预览里的文字：把命中的块交给 Python 端定位源码行（点哪跳哪）
+  // 导出的独立 HTML 由浏览器直接打开，没有编辑器可跳，故不启用
+  var ENABLE_GOTO = %(goto)s;
+  var BLOCK_TAGS = { H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, P: 1,
+                     LI: 1, PRE: 1, BLOCKQUOTE: 1, TD: 1, TH: 1, FIGCAPTION: 1 };
+  function blockOf(el) {
+    while (el && el !== document.body) {
+      if (el.tagName && BLOCK_TAGS[el.tagName]) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+  document.addEventListener('click', function (ev) {
+    if (!ENABLE_GOTO) return;
+    if (ev.defaultPrevented || ev.button !== 0) return;
+    if (ev.target && ev.target.closest && ev.target.closest('a')) return;
+    var sel = window.getSelection();
+    if (sel && !sel.isCollapsed && String(sel).trim()) return;
+    var el = blockOf(ev.target);
+    if (!el) return;
+    var text = (el.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+    if (!text) return;
+    var total = Math.max(1, document.documentElement.scrollHeight);
+    var ratio = Math.min(1, Math.max(0, (window.scrollY + ev.clientY) / total));
+    try {
+      console.log('__nib_goto:' + JSON.stringify({
+        id: el.id || '', text: text, tag: el.tagName, ratio: ratio
+      }));
+    } catch (e) { /* 忽略 */ }
+  }, false);
+
   if (document.readyState === 'loading')
     document.addEventListener('DOMContentLoaded', runAll);
   else runAll();
@@ -546,7 +577,8 @@ def page_html(body, theme, assets, highlight_extra=""):
         "mermaid_js": assets["mermaid_js"],
         "css": theme_css(theme, highlight_extra),
         "body": body,
-        "init_js": _INIT_JS % {"dark": "true" if theme["dark"] else "false"},
+        "init_js": _INIT_JS % {"dark": "true" if theme["dark"] else "false",
+                               "goto": "true"},
     }
 
 
@@ -617,7 +649,8 @@ def standalone_page_html(body, theme, highlight_extra="", libs_dir=None):
 
     css = (theme_css(theme, highlight_extra) + "\n/* katex */\n"
            + inline_katex_css(read(katex_css), libs))
-    init_js = _INIT_JS % {"dark": "true" if theme["dark"] else "false"}
+    init_js = _INIT_JS % {"dark": "true" if theme["dark"] else "false",
+                          "goto": "false"}
     return "".join([
         '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<style>',
         _inline_safe(css, "style"),

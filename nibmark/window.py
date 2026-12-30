@@ -122,6 +122,7 @@ from .files import (
 )
 from .highlight import MarkdownHighlighter
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
+from .locate import SourceIndex
 from .recovery import (
     clear_draft,
     draft_cursor,
@@ -572,6 +573,14 @@ class _PreviewPage(QWebEnginePage):
             except ValueError:
                 return
             self._owner._on_preview_scrolled(ratio)
+            return
+        # 预览里点了某段文字：按锚点或文字把源码定位到对应行
+        if message and message.startswith("__nib_goto:"):
+            try:
+                payload = json.loads(message.split(":", 1)[1])
+            except (ValueError, TypeError):
+                return
+            self._owner._on_preview_goto(payload)
             return
         super().javaScriptConsoleMessage(level, message, line, source)
 
@@ -2086,6 +2095,41 @@ class NibmarkWindow(QMainWindow):
             return
         self._sync_guard = time.monotonic()
         bar.setValue(bar.minimum() + round(rng * ratio))
+
+    # -------------------------------------------------------- 预览点哪跳哪
+    def _block_for_anchor(self, anchor):
+        for item, block_no in getattr(self, "_outline_rows", []):
+            data = item.data(Qt.ItemDataRole.UserRole)
+            if isinstance(data, tuple) and data[0] == anchor:
+                return block_no
+        return None
+
+    def _on_preview_goto(self, payload):
+        """预览里点了一段文字：把源码光标放到对应的行，不抢焦点方便继续浏览。"""
+        if not isinstance(payload, dict) or not getattr(self, "_page_ready", False):
+            return
+        line = self._block_for_anchor(payload.get("id") or "")
+        if line is None:
+            try:
+                ratio = float(payload.get("ratio") or 0.0)
+            except (TypeError, ValueError):
+                ratio = 0.0
+            line = SourceIndex(self.current_text()).find(
+                payload.get("text") or "", ratio)
+        if line is None:
+            self.statusBar().showMessage("这一段在源码里没找到对应位置", 2500)
+            return
+        block = self.editor.document().findBlockByNumber(int(line))
+        if not block.isValid():
+            return
+        # 先压住滚动同步，避免预览被按比例推回去
+        self._sync_guard = time.monotonic()
+        cur = QTextCursor(self.editor.document())
+        cur.setPosition(block.position())
+        self.editor.setTextCursor(cur)
+        self.editor.centerCursor()
+        self._sync_outline_selection()
+        self.statusBar().showMessage(f"已定位到第 {int(line) + 1} 行", 1800)
 
     def _outline_block_map(self, toc):
         """按标题顺序给出每个标题的源码块号；口径对不上时全给 None（宁可不跳）。"""

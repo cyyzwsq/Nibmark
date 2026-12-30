@@ -1,0 +1,94 @@
+# -*- coding: utf-8 -*-
+import re
+import unittest
+
+from nibmark.locate import SourceIndex, normalize
+from nibmark.render import render_markdown
+
+
+class NormalizeTests(unittest.TestCase):
+    def test_all_whitespace_is_dropped(self):
+        self.assertEqual(normalize(" 一 二\n\t三\u3000四 "), "一二三四")
+
+    def test_none_and_empty(self):
+        self.assertEqual(normalize(None), "")
+        self.assertEqual(normalize(""), "")
+
+
+class SourceIndexTests(unittest.TestCase):
+    DOC = (
+        "# 标题\n"          # 0
+        "\n"                # 1
+        "第一段正文。\n"      # 2
+        "\n"                # 3
+        "第二段**带强调**的文字。\n"  # 4
+        "\n"                # 5
+        "- 列表项一\n"        # 6
+        "- 列表项二\n"        # 7
+        "\n"                # 8
+        "```python\n"       # 9
+        "print('嗨')\n"     # 10
+        "```\n"             # 11
+    )
+
+    def test_paragraph_line(self):
+        idx = SourceIndex(self.DOC)
+        self.assertEqual(idx.find("第一段正文。"), 2)
+        self.assertEqual(idx.find("第二段带强调的文字。"), 4)
+
+    def test_wrapped_paragraph_matches_across_lines(self):
+        text = "这一句在源码里\n被换行拆开了"
+        idx = SourceIndex(text)
+        self.assertEqual(idx.find("这一句在源码里被换行拆开了"), 0)
+
+    def test_list_and_code(self):
+        idx = SourceIndex(self.DOC)
+        self.assertEqual(idx.find("列表项二"), 7)
+        self.assertEqual(idx.find("print('嗨')"), 10)
+
+    def test_duplicate_text_prefers_nearest_ratio(self):
+        text = "\n".join(["重复的句子。"] * 5)
+        idx = SourceIndex(text)
+        self.assertEqual(idx.find("重复的句子。", 0.0), 0)
+        self.assertEqual(idx.find("重复的句子。", 0.5), 2)
+        self.assertEqual(idx.find("重复的句子。", 1.0), 4)
+
+    def test_missing_returns_none(self):
+        idx = SourceIndex(self.DOC)
+        self.assertIsNone(idx.find("这句根本不存在"))
+        self.assertIsNone(idx.find(""))
+        self.assertIsNone(SourceIndex("").find("任何"))
+
+    def test_crlf_is_handled(self):
+        idx = SourceIndex("甲\r\n\r\n乙\r\n")
+        self.assertEqual(idx.find("乙"), 2)
+
+    def test_inline_markup_split_falls_back_to_short_prefix(self):
+        idx = SourceIndex("这是**重点**内容，别错过。")
+        self.assertEqual(idx.find("这是重点内容，别错过。"), 0)
+
+
+class RenderRoundTripTests(unittest.TestCase):
+    def test_rendered_paragraph_text_finds_source_line(self):
+        src = "# 开篇\n\n正文第一段。\n\n带**强调**的第二段。\n\n> 引用一句\n"
+        body, _ = render_markdown(src)
+        paras = re.findall(r"<p>(.*?)</p>", body, re.S)
+        plain = [re.sub(r"<[^>]+>", "", p) for p in paras]
+        idx = SourceIndex(src)
+        self.assertEqual(idx.find(plain[0]), 2)
+        self.assertEqual(idx.find(plain[1]), 4)
+
+    def test_toc_anchor_and_heading_line_stay_in_sync(self):
+        from nibmark.render import heading_lines
+        src = "# 甲\n\n正文\n\n## 乙\n\n正文\n"
+        _, toc = render_markdown(src)
+        heads = heading_lines(src)
+        self.assertEqual(len(heads), len(toc))
+        idx = SourceIndex(src)
+        for (level, title, _anchor), (hlevel, htext, line) in zip(toc, heads):
+            self.assertEqual((level, title), (hlevel, htext))
+            self.assertEqual(idx.find(title), line - 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
