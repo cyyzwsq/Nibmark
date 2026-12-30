@@ -9,6 +9,7 @@ from nibmark.files import (
     create_doc_file,
     create_folder,
     doc_paths_from_drop,
+    live_paths,
     normalize_doc_name,
     path_is_within,
     read_text_file,
@@ -36,6 +37,28 @@ class RecentListTests(unittest.TestCase):
     def test_add_recent_normalizes_relative_paths(self):
         got = add_recent([r"sub\a.md"], r".\sub\a.md", limit=10)
         self.assertEqual(len(got), 1)
+
+
+class LivePathsTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.file = self.root / "a.md"
+        self.file.write_text("# a", encoding="utf-8")
+        self.folder = self.root / "notes"
+        self.folder.mkdir()
+
+    def test_keeps_order_and_drops_missing(self):
+        missing = str(self.root / "gone.md")
+        got = live_paths([str(self.file), missing], check_dir=False)
+        self.assertEqual(got, [str(self.file)])
+
+    def test_check_dir_only_keeps_folders(self):
+        got = live_paths([str(self.root), str(self.file)], check_dir=True)
+        self.assertEqual(got, [str(self.root)])
+
+    def test_empty_and_junk_input(self):
+        self.assertEqual(live_paths(None), [])
+        self.assertEqual(live_paths(["", "\0bad"]), [])
 
 
 class ReadTextTests(unittest.TestCase):

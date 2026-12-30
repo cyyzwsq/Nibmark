@@ -111,6 +111,7 @@ from .files import (
     create_doc_file,
     create_folder,
     doc_paths_from_drop,
+    live_paths,
     normalize_doc_name,
     path_is_within,
     read_text_file,
@@ -163,6 +164,8 @@ KEY_UI_PREVIEW = "ui/preview"
 KEY_SYNC_SCROLL = "ui/sync_scroll"
 KEY_RECENT_FILES = "files/recent"
 MAX_RECENT = 10
+KEY_RECENT_FOLDERS = "files/recent_folders"
+MAX_RECENT_FOLDERS = 6
 
 SHORTCUT_HELP = [
     ("文件", [
@@ -886,6 +889,7 @@ class NibmarkWindow(QMainWindow):
 
         # 最近打开文件 + 外部修改监听
         self.recent_files = self._load_recent_files()
+        self.recent_folders = self._load_recent_folders()
         self._disk_mtime = None
         self._watch_timer = QTimer(self)
         self._watch_timer.setSingleShot(True)
@@ -1102,16 +1106,66 @@ class NibmarkWindow(QMainWindow):
         self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_hint.setWordWrap(True)
 
+        # 没打开文件夹时的「开始」页：新建 / 打开 + 最近文件与文件夹
+        self.welcome = QWidget()
+        self.welcome.setObjectName("welcomePage")
+        wc = QVBoxLayout(self.welcome)
+        wc.setContentsMargins(10, 12, 10, 10)
+        wc.setSpacing(5)
+        wc_title = QLabel("开始")
+        wc_title.setObjectName("welcomeTitle")
+        wc_sub = QLabel("写一份新的，或接着上次的")
+        wc_sub.setObjectName("welcomeSub")
+        wc_sub.setWordWrap(True)
+        wc.addWidget(wc_title)
+        wc.addWidget(wc_sub)
+
+        self.welcome_new = QPushButton("新建文档")
+        self.welcome_new.setObjectName("welcomePrimary")
+        self.welcome_new.clicked.connect(self.new_file)
+        self.welcome_open = QPushButton("打开文件…")
+        self.welcome_open.setObjectName("welcomeBtn")
+        self.welcome_open.clicked.connect(self.open_file)
+        self.welcome_folder = QPushButton("打开文件夹…")
+        self.welcome_folder.setObjectName("welcomeBtn")
+        self.welcome_folder.clicked.connect(self.open_folder)
+        for b in (self.welcome_new, self.welcome_open, self.welcome_folder):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            wc.addWidget(b)
+
+        self.welcome_files_label = QLabel("最近文件")
+        self.welcome_files_label.setObjectName("welcomeLabel")
+        self.welcome_files = QListWidget()
+        self.welcome_files.setObjectName("welcomeList")
+        self.welcome_files.setFrameShape(QFrame.Shape.NoFrame)
+        self.welcome_files.itemClicked.connect(self._on_welcome_file)
+        self.welcome_folders_label = QLabel("最近文件夹")
+        self.welcome_folders_label.setObjectName("welcomeLabel")
+        self.welcome_folders = QListWidget()
+        self.welcome_folders.setObjectName("welcomeList")
+        self.welcome_folders.setFrameShape(QFrame.Shape.NoFrame)
+        self.welcome_folders.itemClicked.connect(self._on_welcome_folder)
+        wc.addWidget(self.welcome_files_label)
+        wc.addWidget(self.welcome_files)
+        wc.addWidget(self.welcome_folders_label)
+        wc.addWidget(self.welcome_folders)
+        wc_hint = QLabel("也可以把 .md 文件拖进窗口")
+        wc_hint.setObjectName("welcomeHint")
+        wc_hint.setWordWrap(True)
+        wc.addWidget(wc_hint)
+        wc.addStretch(1)
+
         files_page = QWidget()
         fp = QVBoxLayout(files_page)
         fp.setContentsMargins(0, 0, 0, 0)
         fp.setSpacing(0)
         fp.addWidget(self.tree_filter_row)
         fp.addWidget(self.tree_crumb)
+        fp.addWidget(self.welcome, 1)
         fp.addWidget(self.file_tree, 1)
         fp.addWidget(self.empty_hint, 1)
         self.tree_filter_row.setVisible(False)
-        self.empty_hint.setVisible(True)
+        self.empty_hint.setVisible(False)
         self.file_tree.setVisible(False)
 
         # 页 1：大纲
@@ -1429,10 +1483,12 @@ class NibmarkWindow(QMainWindow):
         self.tree_filter_row.setVisible(has_root)
         self._update_tree_crumb()
         if not has_root:
-            self.empty_hint.setText("还没有打开文件夹\n\n文件 → 打开文件夹…")
-            self.empty_hint.setVisible(True)
+            self.welcome.setVisible(True)
+            self._refresh_welcome()
+            self.empty_hint.setVisible(False)
             self.file_tree.setVisible(False)
             return
+        self.welcome.setVisible(False)
         needle = normalize_needle(self.tree_filter.text())
         if not needle and not self._folder_has_entries():
             self.empty_hint.setText("这个文件夹里没有 Markdown 文件")
@@ -2979,6 +3035,9 @@ class NibmarkWindow(QMainWindow):
             self.editor.clear()
         mark_started(self.settings)
         self._save_session()
+        if getattr(self, "folder_root", None) is None and not self.current_file:
+            # 没有任何文件时，侧栏先落在「开始」页，而不是空大纲
+            self.show_side_page(0)
 
     def _restore_recent(self):
         """从 1.0.0 升上来时没有会话记录，用最近打开的最后一个文件接上。"""
@@ -3100,10 +3159,62 @@ class NibmarkWindow(QMainWindow):
             raw = []
         return [str(x) for x in raw if x][:MAX_RECENT]
 
+    def _load_recent_folders(self):
+        raw = self.settings.value(KEY_RECENT_FOLDERS, [])
+        if isinstance(raw, str):
+            raw = [raw] if raw else []
+        elif not isinstance(raw, (list, tuple)):
+            raw = []
+        return [str(x) for x in raw if x][:MAX_RECENT_FOLDERS]
+
     def _remember_recent(self, path):
         self.recent_files = add_recent(self.recent_files, path, MAX_RECENT)
         self.settings.setValue(KEY_RECENT_FILES, self.recent_files)
         self._rebuild_recent_menu()
+        self._refresh_welcome()
+
+    def _remember_recent_folder(self, path):
+        self.recent_folders = add_recent(self.recent_folders, path, MAX_RECENT_FOLDERS)
+        self.settings.setValue(KEY_RECENT_FOLDERS, self.recent_folders)
+        self._refresh_welcome()
+
+    def _refresh_welcome(self):
+        """把最近文件 / 文件夹填进「开始」页，只显示磁盘上还在的。"""
+        if not hasattr(self, "welcome"):
+            return
+        self._fill_welcome_list(
+            self.welcome_files, self.welcome_files_label,
+            live_paths(getattr(self, "recent_files", []))[:5])
+        self._fill_welcome_list(
+            self.welcome_folders, self.welcome_folders_label,
+            live_paths(getattr(self, "recent_folders", []), check_dir=True)[:5])
+
+    def _fill_welcome_list(self, widget, label, paths):
+        widget.clear()
+        for p in paths:
+            name = Path(p).name or p
+            item = QListWidgetItem(name)
+            item.setToolTip(p)
+            item.setData(Qt.ItemDataRole.UserRole, p)
+            widget.addItem(item)
+        if paths:
+            height = sum(widget.sizeHintForRow(i) for i in range(widget.count())) + 4
+            widget.setFixedHeight(height)
+            widget.setVisible(True)
+        else:
+            widget.setFixedHeight(0)
+            widget.setVisible(False)
+        label.setVisible(bool(paths))
+
+    def _on_welcome_file(self, item):
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if path:
+            self.open_recent_file(path)
+
+    def _on_welcome_folder(self, item):
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if path:
+            self.load_folder(path)
 
     def _rebuild_recent_menu(self):
         if not hasattr(self, "recent_menu"):
@@ -3323,6 +3434,7 @@ class NibmarkWindow(QMainWindow):
         if not root.is_dir():
             return
         self.folder_root = root
+        self._remember_recent_folder(root)
         self.fs_model.setRootPath(str(root))
         self.file_tree.setRootIndex(
             self.tree_proxy.mapFromSource(self.fs_model.index(str(root))))

@@ -158,6 +158,26 @@ def build_qss(t) -> str:
              border-radius:5px;padding:2px 6px;font-size:11px;}
     QToolButton#treeTool:hover{background:%(hover)s;color:%(fg)s;}
     QLabel#treeCrumb{color:%(sub)s;font-size:11px;background:transparent;}
+    QWidget#welcomePage{background:%(panel)s;}
+    QLabel#welcomeTitle{color:%(fg)s;font-size:16px;font-weight:600;
+             letter-spacing:1px;padding-bottom:1px;}
+    QLabel#welcomeSub{color:%(sub)s;font-size:11px;padding-bottom:6px;}
+    QPushButton#welcomePrimary{background:%(accent)s;color:%(bg)s;border:none;
+             border-radius:6px;padding:7px 8px;font-size:12px;font-weight:600;}
+    QPushButton#welcomePrimary:hover{background:%(accent)s;}
+    QPushButton#welcomePrimary:pressed{background:%(sub)s;}
+    QPushButton#welcomeBtn{background:%(bg)s;color:%(fg)s;border:1px solid %(line)s;
+             border-radius:6px;padding:6px 8px;font-size:12px;text-align:left;}
+    QPushButton#welcomeBtn:hover{border-color:%(accent)s;}
+    QPushButton#welcomeBtn:pressed{background:%(hover)s;}
+    QLabel#welcomeLabel{color:%(sub)s;font-size:10px;letter-spacing:1px;
+             padding:8px 2px 2px 2px;}
+    QListWidget#welcomeList{background:transparent;border:none;color:%(fg)s;
+             font-size:12px;outline:none;}
+    QListWidget#welcomeList::item{padding:4px 6px;border-radius:5px;}
+    QListWidget#welcomeList::item:hover{background:%(hover)s;}
+    QListWidget#welcomeList::item:selected{background:%(accent)s;color:%(bg)s;}
+    QLabel#welcomeHint{color:%(sub)s;font-size:10px;padding-top:6px;}
     QListWidget#outline{background:%(panel)s;border:none;color:%(fg)s;outline:none;}
     QListWidget#outline::item{padding:5px 8px;border-radius:5px;margin:1px 5px;}
     QListWidget#outline::item:hover{background:%(hover)s;}

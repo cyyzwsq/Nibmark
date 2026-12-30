@@ -21,6 +21,20 @@ def add_recent(items, path, limit=10):
     return out[:limit]
 
 
+def live_paths(items, check_dir=False):
+    """只留下磁盘上还在的路径；顺序不变，坏路径不会让工作台显示一堆死链。"""
+    out = []
+    for item in items or []:
+        try:
+            p = Path(str(item))
+            ok = p.is_dir() if check_dir else p.is_file()
+        except (OSError, ValueError):
+            ok = False
+        if ok:
+            out.append(str(p))
+    return out
+
+
 _FOLDER_BAD_CHARS = set('<>:"/\\|?*')
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10)}
