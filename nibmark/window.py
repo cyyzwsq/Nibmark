@@ -135,6 +135,7 @@ from .recovery import (
     save_draft,
     should_offer_recovery,
 )
+from .refcheck import missing_images
 from .render import (
     HAS_PYGMENTS,
     heading_lines,
@@ -3842,12 +3843,39 @@ class NibmarkWindow(QMainWindow):
         self.render_now()
         return True
 
+    def _image_base_dir(self):
+        if self.current_file:
+            return Path(self.current_file).resolve().parent
+        return WORK_DIR
+
+    def _confirm_missing_images(self):
+        """导出前检查本地图片是否都在；缺图时让用户选择继续或回去补。"""
+        missing = missing_images(self.current_text(), self._image_base_dir())
+        if not missing:
+            return True
+        shown = missing[:8]
+        detail = "\n".join(f"第 {line} 行：{target}" for line, target in shown)
+        if len(missing) > len(shown):
+            detail += f"\n… 还有 {len(missing) - len(shown)} 处"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("有图片找不到")
+        box.setText(f"这篇文档里有 {len(missing)} 张图片找不到，导出后会缺图。")
+        box.setInformativeText(detail + "\n\n图片路径按当前文档所在目录计算。")
+        yes = box.addButton("仍然导出", QMessageBox.ButtonRole.AcceptRole)
+        back = box.addButton("先回去补图", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(back)
+        box.exec()
+        return box.clickedButton() is yes
+
     def export_pdf(self):
         path, _ = QFileDialog.getSaveFileName(self, "导出 PDF", "output.pdf", "PDF (*.pdf)")
         if not path:
             return
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
+        if not self._confirm_missing_images():
+            return
         # 页面是异步渲染的：先记下目标，等预览与 Mermaid / 字体真正就绪再打印
         self._pending_pdf = path
         self._pdf_deadline = time.monotonic() + 15.0
@@ -3899,6 +3927,10 @@ class NibmarkWindow(QMainWindow):
         body, _ = render_markdown(self.current_text())
         path, _ = QFileDialog.getSaveFileName(self, "导出 HTML", "output.html", "HTML (*.html)")
         if not path:
+            return
+        if not path.lower().endswith((".html", ".htm")):
+            path += ".html"
+        if not self._confirm_missing_images():
             return
         theme = self.current_theme()
         extra = self.highlight_css_for(self.theme_name)
