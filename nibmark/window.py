@@ -21,6 +21,7 @@ from PyQt6.QtCore import (
     QRegularExpression,
     QSettings,
     QSize,
+    QSortFilterProxyModel,
     Qt,
     QTimer,
     QUrl,
@@ -151,6 +152,8 @@ from .session import (
 )
 from .settings_dialog import SettingsDialog
 from .themes import THEME_ORDER, THEMES, absolutize_css_urls, blended, build_qss, is_dark_color
+from .treeinfo import matches as tree_matches
+from .treeinfo import normalize_needle, relative_crumb
 
 # 窗口几何 / 分栏 / 面板显隐（QSettings 键）
 KEY_UI_GEOMETRY = "ui/geometry"
@@ -606,6 +609,36 @@ class _PreviewPage(QWebEnginePage):
         return False
 
 
+class _TreeFilter(QSortFilterProxyModel):
+    """按文件名筛选；留空的目录不占用树的位置。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._needle = ""
+        # 递归过滤：父目录只要有一个后代命中就留下，空目录不再挂在树上
+        self.setRecursiveFilteringEnabled(True)
+
+    @property
+    def needle(self):
+        return self._needle
+
+    def set_needle(self, text):
+        needle = normalize_needle(text)
+        if needle != self._needle:
+            self._needle = needle
+            self.invalidateFilter()
+
+    def filterAcceptsRow(self, row, parent):
+        if not self._needle:
+            return True
+        model = self.sourceModel()
+        idx = model.index(row, 0, parent)
+        if not idx.isValid():
+            return False
+        # 目录和文件同一口径：名字命中就留；目录里还有命中项时由递归过滤兜住
+        return tree_matches(model.fileName(idx), self._needle)
+
+
 class _SearchPanel(QWidget):
     """侧栏第三页：在打开的文件夹里全文搜索，点结果跳到对应行。"""
 
@@ -1025,11 +1058,45 @@ class NibmarkWindow(QMainWindow):
                                 | QDir.Filter.NoDotAndDotDot)
         self.fs_model.setNameFilters(["*.md", "*.markdown", "*.mdown", "*.txt"])
         self.fs_model.setNameFilterDisables(False)   # False = 隐藏不匹配项
-        self.file_tree.setModel(self.fs_model)
+        self.fs_model.directoryLoaded.connect(self._on_tree_dir_loaded)
+        self.tree_proxy = _TreeFilter(self.file_tree)
+        self.tree_proxy.setSourceModel(self.fs_model)
+        self.file_tree.setModel(self.tree_proxy)
         self.file_tree.doubleClicked.connect(self.on_tree_activated)
         self.file_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.file_tree.customContextMenuRequested.connect(self.show_tree_menu)
         self.file_tree.setRootIsDecorated(True)
+
+        # 筛选行：输入即过滤文件名；右侧按钮一键折叠
+        self.tree_filter = QLineEdit()
+        self.tree_filter.setObjectName("treeFilter")
+        self.tree_filter.setPlaceholderText("筛选文件名…")
+        self.tree_filter.setClearButtonEnabled(True)
+        self.tree_filter.setFixedHeight(24)
+        self.tree_filter.textChanged.connect(self._on_tree_filter_changed)
+        self.fold_tree_btn = QToolButton()
+        self.fold_tree_btn.setObjectName("treeTool")
+        self.fold_tree_btn.setText("折叠")
+        self.fold_tree_btn.setToolTip("折叠全部文件夹")
+        self.fold_tree_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fold_tree_btn.clicked.connect(self._collapse_tree)
+        filter_row = QWidget()
+        filter_row.setObjectName("treeFilterRow")
+        fr = QHBoxLayout(filter_row)
+        fr.setContentsMargins(6, 4, 6, 4)
+        fr.setSpacing(4)
+        fr.addWidget(self.tree_filter, 1)
+        fr.addWidget(self.fold_tree_btn)
+        filter_row.setFixedHeight(32)
+        self.tree_filter_row = filter_row
+
+        # 面包屑：当前文件相对文件夹的位置
+        self.tree_crumb = QLabel("")
+        self.tree_crumb.setObjectName("treeCrumb")
+        self.tree_crumb.setContentsMargins(8, 0, 8, 3)
+        self.tree_crumb.setFixedHeight(20)
+        self.tree_crumb.setVisible(False)
+
         self.empty_hint = QLabel("还没有打开文件夹\n\n文件 → 打开文件夹…")
         self.empty_hint.setObjectName("paneTitle")
         self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1039,8 +1106,11 @@ class NibmarkWindow(QMainWindow):
         fp = QVBoxLayout(files_page)
         fp.setContentsMargins(0, 0, 0, 0)
         fp.setSpacing(0)
+        fp.addWidget(self.tree_filter_row)
+        fp.addWidget(self.tree_crumb)
         fp.addWidget(self.file_tree, 1)
-        fp.addWidget(self.empty_hint)
+        fp.addWidget(self.empty_hint, 1)
+        self.tree_filter_row.setVisible(False)
         self.empty_hint.setVisible(True)
         self.file_tree.setVisible(False)
 
@@ -1351,9 +1421,101 @@ class NibmarkWindow(QMainWindow):
             btn.setChecked(i == index)
             btn.blockSignals(False)
         if index == 0:
-            has_root = getattr(self, "folder_root", None) is not None
-            self.file_tree.setVisible(has_root)
-            self.empty_hint.setVisible(not has_root)
+            self._refresh_file_page_state()
+
+    def _refresh_file_page_state(self):
+        """文件页按「有没有文件夹 / 有没有内容」切换树、筛选行与空提示。"""
+        has_root = getattr(self, "folder_root", None) is not None
+        self.tree_filter_row.setVisible(has_root)
+        self._update_tree_crumb()
+        if not has_root:
+            self.empty_hint.setText("还没有打开文件夹\n\n文件 → 打开文件夹…")
+            self.empty_hint.setVisible(True)
+            self.file_tree.setVisible(False)
+            return
+        needle = normalize_needle(self.tree_filter.text())
+        if not needle and not self._folder_has_entries():
+            self.empty_hint.setText("这个文件夹里没有 Markdown 文件")
+        elif needle:
+            try:
+                rows = self.tree_proxy.rowCount(self.file_tree.rootIndex())
+            except Exception:
+                rows = 0
+            if rows == 0:
+                self.empty_hint.setText(f"没有匹配「{needle}」的文件")
+            else:
+                self.empty_hint.setVisible(False)
+                self.file_tree.setVisible(True)
+                return
+        else:
+            self.empty_hint.setVisible(False)
+            self.file_tree.setVisible(True)
+            return
+        # 空状态时把树让出来，提示才能居中显示，而不是贴在侧栏底部
+        self.file_tree.setVisible(False)
+        self.empty_hint.setVisible(True)
+
+    def _folder_has_entries(self):
+        """直接看文件系统，避免目录还没读完时误报「没有文件」。"""
+        root = getattr(self, "folder_root", None)
+        if root is None:
+            return False
+        try:
+            with os.scandir(root) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir():
+                            return True
+                    except OSError:
+                        return True
+                    if entry.name.lower().endswith(
+                            (".md", ".markdown", ".mdown", ".txt")):
+                        return True
+        except OSError:
+            return True
+        return False
+
+    def _on_tree_dir_loaded(self, _path):
+        """目录读完一轮后重算空状态：筛选结果可能刚好补上。"""
+        if getattr(self, "folder_root", None) is not None:
+            if self.side_stack.currentIndex() == 0:
+                self._refresh_file_page_state()
+
+    def _update_tree_crumb(self):
+        shown, full = relative_crumb(
+            getattr(self, "current_file", None), getattr(self, "folder_root", None))
+        if not shown:
+            self.tree_crumb.setText("")
+            self.tree_crumb.setVisible(False)
+            return
+        self.tree_crumb.setText(shown)
+        self.tree_crumb.setToolTip(full)
+        self.tree_crumb.setVisible(True)
+
+    def _on_tree_filter_changed(self, _text):
+        if not hasattr(self, "_tree_filter_timer"):
+            self._tree_filter_timer = QTimer(self)
+            self._tree_filter_timer.setSingleShot(True)
+            self._tree_filter_timer.setInterval(140)
+            self._tree_filter_timer.timeout.connect(self._apply_tree_filter)
+        self._tree_filter_timer.start()
+
+    def _apply_tree_filter(self):
+        needle = normalize_needle(self.tree_filter.text())
+        self.tree_proxy.set_needle(needle)
+        root = getattr(self, "folder_root", None)
+        if root is not None:
+            # 过滤会让旧根索引失效，重设一次再判断行数
+            self.file_tree.setRootIndex(
+                self.tree_proxy.mapFromSource(self.fs_model.index(str(root))))
+            if needle:
+                # 命中项往往藏在折叠的目录里，直接全展开才看得见
+                self.file_tree.expandAll()
+        self._refresh_file_page_state()
+
+    def _collapse_tree(self):
+        self.file_tree.collapseAll()
+        self._refresh_file_page_state()
 
     def open_search(self):
         """侧栏搜索页 + 焦点进输入框；专注模式下先退出专注。"""
@@ -2284,6 +2446,8 @@ class NibmarkWindow(QMainWindow):
         name = Path(self.current_file).name if self.current_file else "未命名.md"
         self.setWindowTitle(("● " if self._dirty else "") + f"{name} - {APP_NAME}")
         self._refresh_save_state()
+        if hasattr(self, "tree_crumb"):
+            self._update_tree_crumb()
 
     def _on_outline_row_changed(self, row):
         """键盘 / 点击改变选中行时跳转；程序内同步高亮已用 blockSignals 屏蔽。"""
@@ -3160,9 +3324,14 @@ class NibmarkWindow(QMainWindow):
             return
         self.folder_root = root
         self.fs_model.setRootPath(str(root))
-        self.file_tree.setRootIndex(self.fs_model.index(str(root)))
+        self.file_tree.setRootIndex(
+            self.tree_proxy.mapFromSource(self.fs_model.index(str(root))))
         for col in range(1, self.fs_model.columnCount()):
             self.file_tree.hideColumn(col)
+        if self.tree_filter.text():
+            self.tree_filter.clear()          # 换文件夹时别让旧筛选词挡住新内容
+        else:
+            self._apply_tree_filter()
         if reveal:
             self.sidebar.setVisible(True)
             self.show_side_page(0)
@@ -3175,40 +3344,44 @@ class NibmarkWindow(QMainWindow):
             self.search_panel.on_folder_changed()
         self.statusBar().showMessage(f"已打开文件夹 {root.name}", 2500)
 
+    def _tree_path(self, index):
+        """树里的索引来自筛选代理，取路径要先换回源模型。"""
+        if not index or not index.isValid():
+            return None
+        try:
+            src = self.tree_proxy.mapToSource(index)
+            raw = self.fs_model.filePath(src) if src.isValid() else ""
+        except Exception:
+            return None
+        return Path(raw) if raw else None
+
     def reveal_in_tree(self, path):
         """打开文件后，如果它在当前文件夹里，就在树里选中它。"""
         if not getattr(self, "folder_root", None):
+            self._refresh_file_page_state()
             return
+        self._update_tree_crumb()
         try:
             p = Path(path).resolve()
             if self.folder_root.resolve() not in p.parents:
                 return
-            idx = self.fs_model.index(str(p))
-            if idx.isValid():
-                self.file_tree.setCurrentIndex(idx)
-                self.file_tree.scrollTo(idx)
+            src = self.fs_model.index(str(p))
+            if src.isValid():
+                idx = self.tree_proxy.mapFromSource(src)
+                if idx.isValid():
+                    self.file_tree.setCurrentIndex(idx)
+                    self.file_tree.scrollTo(idx)
         except Exception:
             pass
 
     def on_tree_activated(self, index):
-        raw = self.fs_model.filePath(index)
-        if not raw:
-            return
-        path = Path(raw)
-        if path.is_file():
+        path = self._tree_path(index)
+        if path is not None and path.is_file():
             self.load_path(str(path))
 
     # ------------------------------------------------------------ 新建文件夹
     def _selected_tree_path(self):
-        try:
-            idx = self.file_tree.currentIndex()
-            if idx.isValid():
-                raw = self.fs_model.filePath(idx)
-                if raw:
-                    return Path(raw)
-        except Exception:
-            pass
-        return None
+        return self._tree_path(self.file_tree.currentIndex())
 
     def show_tree_menu(self, pos):
         """文件树右键菜单（仿 VS Code）：新建、重命名、删除、在资源管理器中显示。"""
@@ -3216,11 +3389,7 @@ class NibmarkWindow(QMainWindow):
         if not root:
             return
         idx = self.file_tree.indexAt(pos)
-        clicked = None
-        if idx.isValid():
-            raw = self.fs_model.filePath(idx)
-            if raw:
-                clicked = Path(raw)
+        clicked = self._tree_path(idx) if idx.isValid() else None
         target = clicked or self._selected_tree_path()
         menu = QMenu(self)
         act_new_file = menu.addAction("新建文件…")
@@ -3431,18 +3600,22 @@ class NibmarkWindow(QMainWindow):
     def _reveal_folder(self, folder):
         """展开父目录并在文件树里选中新建的文件夹。"""
         try:
-            idx = self.fs_model.index(str(folder))
-            if not idx.isValid():
+            src = self.fs_model.index(str(folder))
+            if not src.isValid():
                 return
             ancestors = []
-            parent_idx = idx.parent()
+            parent_idx = src.parent()
             while parent_idx.isValid():
                 ancestors.append(parent_idx)
                 parent_idx = parent_idx.parent()
             for a in reversed(ancestors):
-                self.file_tree.expand(a)
-            self.file_tree.setCurrentIndex(idx)
-            self.file_tree.scrollTo(idx)
+                mapped = self.tree_proxy.mapFromSource(a)
+                if mapped.isValid():
+                    self.file_tree.expand(mapped)
+            idx = self.tree_proxy.mapFromSource(src)
+            if idx.isValid():
+                self.file_tree.setCurrentIndex(idx)
+                self.file_tree.scrollTo(idx)
         except Exception:
             pass
 

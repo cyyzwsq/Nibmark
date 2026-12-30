@@ -149,6 +149,15 @@ def build_qss(t) -> str:
     QTreeView#fileTree::item:hover{background:%(hover)s;}
     QTreeView#fileTree::item:selected{background:%(accent)s;color:%(bg)s;}
     QLabel#paneTitle{color:%(sub)s;font-size:11px;letter-spacing:1px;padding:8px 4px 2px 8px;}
+    QWidget#treeFilterRow{background:%(panel)s;}
+    QLineEdit#treeFilter{background:%(bg)s;color:%(fg)s;border:1px solid %(line)s;
+             border-radius:5px;padding:1px 6px;font-size:11px;
+             selection-background-color:%(accent)s;selection-color:%(bg)s;}
+    QLineEdit#treeFilter:focus{border-color:%(accent)s;}
+    QToolButton#treeTool{color:%(sub)s;background:transparent;border:1px solid transparent;
+             border-radius:5px;padding:2px 6px;font-size:11px;}
+    QToolButton#treeTool:hover{background:%(hover)s;color:%(fg)s;}
+    QLabel#treeCrumb{color:%(sub)s;font-size:11px;background:transparent;}
     QListWidget#outline{background:%(panel)s;border:none;color:%(fg)s;outline:none;}
     QListWidget#outline::item{padding:5px 8px;border-radius:5px;margin:1px 5px;}
     QListWidget#outline::item:hover{background:%(hover)s;}
