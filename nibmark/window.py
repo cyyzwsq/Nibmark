@@ -140,6 +140,10 @@ from .files import (
     write_text_file,
 )
 from .highlight import MarkdownHighlighter
+from .history import LIMIT as HISTORY_LIMIT
+from .history import cleanup_stale as cleanup_history
+from .history import save_snapshot
+from .history_dialog import HistoryDialog
 from .htmlmd import html_to_markdown
 from .imageopt import optimize_bytes, optimize_image
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
@@ -1188,6 +1192,7 @@ class NibmarkWindow(QMainWindow):
         self.render_now()
         self.apply_zoom()
         QTimer.singleShot(0, self._maybe_recover_draft)
+        QTimer.singleShot(3000, self._sweep_history)   # 顺手清掉半年前的快照
 
     # ------------------------------------------------------------ 构建
     def _build_ui(self):
@@ -1586,6 +1591,8 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "设置…", self.open_settings, "Ctrl+,")
         self._act(m, "导出设置…", self.export_settings_file)
         self._act(m, "导入设置…", self.import_settings_file)
+        m.addSeparator()
+        self._act(m, "版本历史…", self.open_history)
         m.addSeparator()
         self._act(m, "退出", self.close, "Ctrl+Q")
 
@@ -2366,6 +2373,45 @@ class NibmarkWindow(QMainWindow):
             return
         self.statusBar().showMessage(
             f"已导入 {len(written)} 项设置，重启 Nibmark 后全部生效", 6000)
+
+    # ------------------------------------------------------------ 版本历史
+    def _sweep_history(self):
+        """启动后台清扫：历史目录里超过 180 天的快照不再留。"""
+        try:
+            cleanup_history()
+        except Exception:
+            pass
+
+    def _snapshot_history(self, text):
+        """保存成功后留一份快照；历史目录不可写时安静跳过，不影响保存。"""
+        if not self.current_file:
+            return
+        try:
+            save_snapshot(self.current_file, text, HISTORY_LIMIT)
+        except Exception:
+            pass
+
+    def open_history(self):
+        if not self.current_file:
+            self.statusBar().showMessage("先保存文档，才有版本历史", 3000)
+            return
+        dlg = HistoryDialog(self, self.current_file, self.current_text(),
+                            HISTORY_LIMIT)
+        if not dlg.exec():
+            return
+        text = dlg.chosen_text()
+        if text is None or text == self.current_text():
+            return
+        cursor = self.editor.textCursor()
+        cursor.beginEditBlock()            # 整次恢复算一步，Ctrl+Z 能整体撤掉
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(text)
+        cursor.endEditBlock()
+        self._set_dirty(True)
+        self.render_now(force=True)
+        self._refresh_status(text)
+        self.statusBar().showMessage(
+            "已恢复历史版本，尚未保存（Ctrl+S 保存，Ctrl+Z 撤销这次恢复）", 6000)
 
     # ------------------------------------------------------------ 自动保存
     def _load_autosave_seconds(self):
@@ -4898,12 +4944,14 @@ class NibmarkWindow(QMainWindow):
             return self.save_as_file()
         if not self._confirm_overwrite_external(self.current_file):
             return False
+        text = self.current_text()
         try:
-            write_text_file(self.current_file, self.current_text())
+            write_text_file(self.current_file, text)
         except Exception as e:
             QMessageBox.critical(self, "保存失败", str(e))
             return False
         self._set_dirty(False)
+        self._snapshot_history(text)
         self._record_disk_state()
         self._watch_current_file()   # os.replace 会替换文件本体，重新挂上监听
         clear_draft()
@@ -4948,13 +4996,15 @@ class NibmarkWindow(QMainWindow):
         if self.current_file and target == self.current_file:
             if not self._confirm_overwrite_external(target):
                 return False
+        text = self.current_text()
         try:
-            write_text_file(path, self.current_text())
+            write_text_file(path, text)
         except Exception as e:
             QMessageBox.critical(self, "保存失败", str(e))
             return False
         self.current_file = str(Path(path).resolve())
         self._set_dirty(False)
+        self._snapshot_history(text)
         self._update_title()
         self._record_disk_state()
         self._watch_current_file()
