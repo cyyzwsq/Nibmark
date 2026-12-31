@@ -30,6 +30,7 @@
 - 设置里「图片与保存」页新增图片压缩开关，恢复默认会一并勾回。
 - `Nibmark.spec` 的 datas 补 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`、excludes 补 `numpy`；`.gitignore` 放行 `Nibmark.spec`，spec 纳入版本库。
 - `Nibmark.exe` 现在带 Windows 版本资源（`build/version_info.txt` 由构建脚本按 `config.__version__` 生成），文件属性里能看出装的是哪一版；资源管理器里以前这四栏是空的。
+- 打包后自动裁剪用不到的 Qt 运行时：只留中英两种 `qtwebengine_locales`、`qtbase_zh_CN` 翻译，删掉 QtQuick3D / Qt6QuickControls2 样式 / 多媒体 / 冗余 QML 目录。运行目录 437.7 MB → 334.5 MB（文件 2675 → 1804），安装包 121.2 MB → 95.3 MB；`--full` 可退回完整 Qt，`--no-sw-opengl` 可再删掉 19.7 MB 的软件 OpenGL 兜底。启动、预览（代码高亮 / KaTeX / Mermaid）、导出 PDF 均已实测正常。
 - 导出 PDF 不再固定 A4 / 12 mm，默认值与旧行为一致，老用户不改设置也看不出差别。
 - 主题下拉里显示的就是主题名本身（`极客黑` 而不是 `极客黑 ·自定义`），来源改由分组标题表达。
 - 启动脚本与打包脚本改用英文名：`run.bat`、`build-exe.bat`（原来的中文名在部分命令行、CI 日志里显示成乱码）；`setup.bat` 保持不变，三个脚本都只是 `tools/build.py` / `main.py` 的薄封装。

@@ -1,7 +1,7 @@
 # Nibmark 产品评审报告
 
 评审日期：2026-12-31　│　评审对象：Nibmark 1.1.0（`nibmark/config.py` 版本号）　│　评审视角：产品经理
-代码量：约 6,500 行源码 + 18 个测试模块　│　分发形态：Windows x64 安装包（121 MB）
+代码量：约 6,500 行源码 + 18 个测试模块　│　分发形态：Windows x64 安装包（95 MB）
 
 > 本报告与 `CODE_REVIEW.md` 分工不同：`CODE_REVIEW.md` 关注"代码对不对"，本报告关注"产品能不能被用户拿去完成任务、能不能被分发出去、能不能长期迭代"。
 
@@ -96,7 +96,7 @@ README 第一节即强调「直接用 Typora 主题」，用户带着"Typora 免
 
 | 现状 | 影响 |
 | --- | --- |
-| 安装包 121 MB（WebEngine 撑起），`x64compatible`，`PrivilegesRequired=lowest` | 下载门槛高；对 SSD/流量敏感用户不友好 |
+| 安装包 95 MB（裁剪后，WebEngine 仍是主体），`x64compatible`，`PrivilegesRequired=lowest` | 下载门槛高；对 SSD/流量敏感用户不友好 |
 | `setup.iss` 无 `SignTool`，exe 未签名 | 用户首次运行被 SmartScreen 拦「未知发布者」，流失发生在最前面 |
 | 无自动更新、无"检查更新"、无增量包 | 1.0.0 用户不知道 1.1.0 存在；版本碎片化无法收敛 |
 | 关于对话框无官网、无反馈入口、无更新日志 | 崩溃只写本地日志（`%APPDATA%\Nibmark\logs`），你收不到任何真实故障信息 |

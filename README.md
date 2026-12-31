@@ -534,7 +534,7 @@ python tools\build.py --no-installer  rem 只出 exe
 python tools\build.py --keep-build    rem 保留 build\ 中间目录，便于排查
 ```
 
-脚本按顺序做这几件事：核对 `config.py` 与 `setup.iss` 的版本号 → 生成 Windows 版本资源 `build\version_info.txt` → 清掉旧的 `build\` `dist\` → 用 `Nibmark.spec` 打目录版 → 删掉 DevTools 调试资源（省 84 MB）→ 把 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` 复制进产物 → 找到 `ISCC.exe` 出安装包。任一步失败都会停下并打印原因，不会出现「exe 打好了但安装包是上一版」这种情况；机器上没装 Inno Setup 时只出 exe 目录，并提示你装哪一版。
+脚本按顺序做这几件事：核对 `config.py` 与 `setup.iss` 的版本号 → 生成 Windows 版本资源 `build\version_info.txt` → 清掉旧的 `build\` `dist\` → 用 `Nibmark.spec` 打目录版 → 删掉 DevTools 调试资源与用不到的 Qt 部件（合计省约 187 MB，见下节）→ 把 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` 复制进产物 → 找到 `ISCC.exe` 出安装包。任一步失败都会停下并打印原因，不会出现「exe 打好了但安装包是上一版」这种情况；机器上没装 Inno Setup 时只出 exe 目录，并提示你装哪一版。
 
 产物在 `dist\Nibmark\Nibmark.exe` 与 `installer\Nibmark-Setup-<版本>.exe`，**exe 发的时候整个 `Nibmark` 文件夹一起发**。
 
@@ -546,9 +546,36 @@ python tools\build.py --keep-build    rem 保留 build\ 中间目录，便于排
 - 代码里已经做了 `sys._MEIPASS` 兼容，`--onefile` 单文件模式也能找到 `libs`（但单文件启动慢、易被杀软误报，推荐目录版）；
 - 精简体积可在干净虚拟环境里打包，避免混入无关库。
 
+### 体积：打包后自动裁剪用不到的 Qt 部件
+
+PyQt6 的 PyInstaller hook 会把整份 Qt 装进产物，可本程序只用 Core / Gui / Network / Widgets / **WebEngineWidgets**——预览是 WebEngine 渲染 HTML，用不到 QtQuick3D、QML 控件样式、多媒体这一大票运行时。所以 `tools/build.py` 打完包会按固定规则删一轮，日志里会报释放了多少：
+
+```text
+[build] 删除调试资源 2 个
+[build] 瘦身：释放 103.2 MB（Qt 运行时按实际用到的模块裁剪）
+```
+
+| 删掉 | 保留 | 为什么可以删 |
+| --- | --- | --- |
+| 51 种 `qtwebengine_locales\*.pak` | `en-US`、`zh-CN` 两种 | 只做中英文界面，其余语种是多语言提示用的 |
+| 161 个 `translations\*.qm` | `qtbase_zh_CN`、`qtwebengine_en-US` | 系统对话框的中文翻译够用 |
+| `Qt6Quick3D*`、`Qt6ShaderTools`、`Qt6QuickControls2*`、`Qt6QuickTemplates2`、`Qt6Multimedia`、`Qt6SpatialAudio` 等 | `Qt6Quick`、`Qt6Qml`、`Qt6WebEngineCore` | 3D / 多媒体 / QML 控件样式本程序不加载 |
+| `qml\QtQuick3D`、`qml\QtMultimedia`、`qml\QtTest` 等目录 | `qml\QtQuick`、`qml\QtWebEngine` | 同上 |
+
+结果：运行目录 437.7 MB → **334.5 MB**，文件数 2675 → 1804，安装包 121.2 MB → **95.3 MB**。验证过启动、预览（代码高亮 / KaTeX 公式 / Mermaid 流程图）、导出 PDF 全正常。
+
+两个开关只在排查问题时用：
+
+```bat
+python tools\build.py --full          rem 不裁剪，保留完整 Qt（怀疑缺 DLL 时先这样打一版对比）
+python tools\build.py --no-sw-opengl  rem 连 opengl32sw.dll 一起删，再省约 6 MB
+```
+
+`opengl32sw.dll`（19.7 MB）默认**保留**：远程桌面、虚拟机、老显卡没有硬件 OpenGL 时要靠它兜底，删了可能只剩白窗口——只有确认目标机器都有正常显卡驱动，才值得开 `--no-sw-opengl`。
+
 ### 做成安装包（Setup.exe）
 
-已编好的安装包：`installer/Nibmark-Setup-1.2.0.exe`（约 116 MB，437 MB 运行时用 LZMA2 压下来）；`1.1.0`、`1.0.0` 的同名文件也留在 `installer/` 里对比用。重打一次就是 `python tools\build.py`，版本号**只认 `nibmark/config.py` 的 `__version__`**：构建脚本用它在 `build/version_info.txt` 里生成 Windows 版本资源（文件属性里能看到「文件版本 1.2.0」），`setup.iss` 里的 `AppVer` 仍需手工与之一致（安装包名与「应用和功能」里的版本取自这里）。
+已编好的安装包：`installer/Nibmark-Setup-1.2.0.exe`（95.3 MB，334.5 MB 运行时用 LZMA2 压下来）；`1.1.0`、`1.0.0` 的同名文件也留在 `installer/` 里对比用。重打一次就是 `python tools\build.py`，版本号**只认 `nibmark/config.py` 的 `__version__`**：构建脚本用它在 `build/version_info.txt` 里生成 Windows 版本资源（文件属性里能看到「文件版本 1.2.0」），`setup.iss` 里的 `AppVer` 仍需手工与之一致（安装包名与「应用和功能」里的版本取自这里）。
 
 脚本会先核对两处版本号是否一致，不一致直接停下——上一版就是因为改了 `config.py` 忘了改 `AppVer`，装出来的包叫旧名字、程序里显示新版本。
 
