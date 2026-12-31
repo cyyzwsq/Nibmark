@@ -197,6 +197,10 @@ from .session import (
     write_session,
 )
 from .settings_dialog import SettingsDialog
+from .shortcuts import load as load_shortcuts
+from .shortcuts import resolved as resolved_shortcuts
+from .shortcuts import save as save_shortcuts
+from .shortcuts_dialog import ShortcutsDialog
 from .themes import THEME_ORDER, THEMES, absolutize_css_urls, blended, build_qss, is_dark_color
 from .treeinfo import matches as tree_matches
 from .treeinfo import normalize_needle, relative_crumb
@@ -1084,6 +1088,11 @@ class NibmarkWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.settings = _make_settings()
+        # 自定义快捷键：命令 id（槽函数名）→ 动作 / 默认键位 / 用户覆盖
+        self._command_actions = {}
+        self._command_labels = {}
+        self._command_defaults = {}
+        self.shortcut_overrides = load_shortcuts(self.settings)
         self.session_scope = session_scope
         self.session_store = ScopedStore(self.settings, session_scope)
         self._draft_folder = draft_dir(session_scope)
@@ -1588,7 +1597,24 @@ class NibmarkWindow(QMainWindow):
         if slot is not None:
             act.triggered.connect(slot)
         menu.addAction(act)
+        self._register_command(act, text, slot, shortcut)
         return act
+
+    def _register_command(self, act, text, slot, shortcut):
+        """把带键位的动作记进命令表，供「自定义快捷键」列举与改写。
+
+        命令 id 用槽函数名，同名的只留第一条（重复菜单项不会互相盖掉键位）。
+        """
+        if not shortcut or slot is None:
+            return
+        cid = getattr(slot, "__name__", "")
+        if not cid or cid in self._command_actions:
+            return
+        default = QKeySequence(shortcut).toString(
+            QKeySequence.SequenceFormat.PortableText)
+        self._command_actions[cid] = act
+        self._command_labels[cid] = text
+        self._command_defaults[cid] = default
 
     def _build_menubar(self):
         mb = self.menuBar()
@@ -1711,6 +1737,7 @@ class NibmarkWindow(QMainWindow):
         # ---- 帮助 ----
         m = mb.addMenu("帮助(&H)")
         self._act(m, "快捷键一览", self.show_shortcuts, "F1")
+        self._act(m, "自定义快捷键…", self.open_shortcut_editor)
         self._act(m, "开源组件与许可", self.show_third_party_notices)
         self._act(m, "打开日志目录", self.open_log_folder)
         self._act(m, "关于 Nibmark", self.show_about)
@@ -1745,6 +1772,56 @@ class NibmarkWindow(QMainWindow):
         ch.addWidget(self.theme_combo)
 
         mb.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+        self.apply_shortcuts()          # 菜单建完后统一套用户改过的键位
+
+    # ------------------------------------------------------------ 快捷键
+    def apply_shortcuts(self):
+        """把「默认 + 用户覆盖」算出来的键位套到动作上。
+
+        没被改过的命令一律不动，multi-shortcut 的备用键（查找的 F3 / Ctrl+G）
+        才能留住；被改过又改回去的命令，按第一次应用时记下的原始键位还原。
+        """
+        mapping = resolved_shortcuts(self._command_defaults, self.shortcut_overrides)
+        originals = getattr(self, "_shortcut_originals", None)
+        if originals is None:
+            originals = {}
+            self._shortcut_originals = originals
+        for cid, act in self._command_actions.items():
+            originals.setdefault(cid, [s.toString() for s in act.shortcuts()])
+        touched = set(self.shortcut_overrides) | set(getattr(self, "_shortcut_touched", ()))
+        for cid in touched:
+            act = self._command_actions.get(cid)
+            if act is None:
+                continue
+            if cid in self.shortcut_overrides:
+                seq = mapping.get(cid) or ""
+                act.setShortcuts([QKeySequence(seq)] if seq else [])
+            else:
+                keep = [QKeySequence(s) for s in originals.get(cid, ()) if s]
+                act.setShortcuts(keep)
+        self._shortcut_touched = set(self.shortcut_overrides)
+        self._shortcut_mapping = mapping
+
+    def open_shortcut_editor(self):
+        rows = []
+        mapping = getattr(self, "_shortcut_mapping", None) or resolved_shortcuts(
+            self._command_defaults, self.shortcut_overrides)
+        for cid in self._command_defaults:      # 按菜单建立顺序列，位置稳定
+            rows.append((cid, self._command_labels.get(cid, cid),
+                         self._command_defaults[cid], mapping.get(cid, "")))
+        if not rows:
+            self.statusBar().showMessage("这个版本没有可自定义的键位", 3000)
+            return
+        dlg = ShortcutsDialog(self, rows)
+        if not dlg.exec():
+            return
+        self.shortcut_overrides = dlg.mapping()
+        save_shortcuts(self.settings, self.shortcut_overrides)
+        self.apply_shortcuts()
+        changed = len(self.shortcut_overrides)
+        tip = f"已保存 {changed} 条自定义键位" if changed else "已全部恢复默认键位"
+        clash = dlg.conflicts_text()
+        self.statusBar().showMessage(tip + ("；注意：" + clash if clash else ""), 5000)
 
     def _build_toolbar(self):
         """菜单栏下的格式工具条：按钮不抢焦点，点完能接着打字。"""

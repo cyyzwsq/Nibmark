@@ -29,6 +29,7 @@ from .config import (
     KEY_WORD_WRAP,
     KEY_ZOOM,
 )
+from .shortcuts import KEY as SHORTCUTS_KEY
 
 FORMAT = "nibmark-prefs"
 VERSION = 1
@@ -55,6 +56,7 @@ SPECS = {
     KEY_PDF_MARGIN: int,
     KEY_PDF_PAGENUM: bool,
     KEY_PDF_HEADER: bool,
+    SHORTCUTS_KEY: str,          # 自定义键位：存的是 JSON 文本，一个字符串字段
 }
 
 # 导入后建议重启才完整生效的键（主题、字号这些改完要重排预览）
@@ -153,6 +155,7 @@ def summary(values):
         KEY_PDF_PAPER: "PDF 纸张", KEY_PDF_LANDSCAPE: "PDF 方向",
         KEY_PDF_MARGIN: "PDF 边距", KEY_PDF_PAGENUM: "PDF 页码",
         KEY_PDF_HEADER: "PDF 页眉",
+        SHORTCUTS_KEY: "自定义键位",
     }
     picked = [names[k] for k in values if k in names][:4]
     extra = len(values) - len(picked)
