@@ -2,7 +2,7 @@
 ; 编译：ISCC.exe setup.iss
 
 #define AppName "Nibmark"
-#define AppVer "1.1.0"
+#define AppVer "1.2.0"
 #define AppExe "Nibmark.exe"
 
 [Setup]

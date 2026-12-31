@@ -2,7 +2,7 @@
 
 版本号与 `nibmark/config.py` 的 `__version__`、`setup.iss` 的 `AppVer` 保持一致。
 
-## 未发布（1.2.0）
+## 1.2.0 — 2026-12-31
 
 按 `PRODUCT_REVIEW.md` 的 P0 / P1 清单落地，重点补「合规可见、导出可控、粘贴可用、工程可维护」四块。
 
@@ -29,6 +29,7 @@
 - `requirements.txt` 给 PyQt6 / PyQt6-WebEngine / Markdown 加上版本上限，并加入可选依赖 `pypdf`（缺了只没有页码，其余功能正常）。
 - 设置里「图片与保存」页新增图片压缩开关，恢复默认会一并勾回。
 - `Nibmark.spec` 的 datas 补 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`、excludes 补 `numpy`；`.gitignore` 放行 `Nibmark.spec`，spec 纳入版本库。
+- `Nibmark.exe` 现在带 Windows 版本资源（`build/version_info.txt` 由构建脚本按 `config.__version__` 生成），文件属性里能看出装的是哪一版；资源管理器里以前这四栏是空的。
 - 导出 PDF 不再固定 A4 / 12 mm，默认值与旧行为一致，老用户不改设置也看不出差别。
 - 主题下拉里显示的就是主题名本身（`极客黑` 而不是 `极客黑 ·自定义`），来源改由分组标题表达。
 
@@ -39,7 +40,7 @@
 
 ### 测试
 
-新增 145 个用例：HTML 转 Markdown（18）、front matter（8）、图片压缩（11）、PDF 版式（11）、PDF 页码（8）、文件夹替换（17）、设置导出导入（14）、版本历史（16）、括号自动配对（15）、自定义快捷键（22）、规模基线（5）。全部用例 450 个通过，`ruff check` 无告警。
+新增 149 个用例：HTML 转 Markdown（18）、front matter（8）、图片压缩（11）、PDF 版式（11）、PDF 页码（8）、文件夹替换（17）、设置导出导入（14）、版本历史（16）、括号自动配对（15）、自定义快捷键（22）、版本一致性（4）、规模基线（5）。全部用例 454 个通过，`ruff check` 无告警。
 
 ## 1.1.0 — 2026-12-29
 

@@ -10,6 +10,7 @@
 打出来的包不一样。
 """
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "Nibmark.spec"
 DIST = ROOT / "dist"
 APP_DIR = DIST / "Nibmark"
+BUILD_DIR = ROOT / "build"
+VERSION_FILE = BUILD_DIR / "version_info.txt"
 # 调试资源，发布包里用不到，删掉能省 ~83 MB
 DEVTOOLS = (
     "qtwebengine_devtools_resources.pak",
@@ -34,6 +37,69 @@ def log(message):
 def run(cmd, **kwargs):
     log(" ".join(str(c) for c in cmd))
     subprocess.run([str(c) for c in cmd], cwd=ROOT, check=True, **kwargs)
+
+
+def app_version():
+    """版本号只认一个源头：nibmark/config.py 的 __version__。"""
+    sys.path.insert(0, str(ROOT))
+    from nibmark.config import __version__  # noqa: E402
+    return __version__
+
+
+def setup_version():
+    """安装包文件名与「应用和功能」里的版本来自 setup.iss 的 AppVer。"""
+    iss = ROOT / "setup.iss"
+    if not iss.is_file():
+        return ""
+    found = re.search(r'#define\s+AppVer\s+"([^"]+)"',
+                      iss.read_text(encoding="utf-8", errors="replace"))
+    return found.group(1) if found else ""
+
+
+def check_versions(version):
+    stated = setup_version()
+    if stated != version:
+        raise SystemExit(
+            f"版本号不一致：nibmark/config.py = {version}，setup.iss AppVer = "
+            f"{stated or '（缺失）'}；两边改一致再打包，否则包名和程序内版本会对不上。")
+    log(f"版本号一致：{version}")
+
+
+def write_version_file(version):
+    """给 Nibmark.exe 写 Windows 文件属性（文件版本 / 产品版本 / 描述）。
+
+    以前 exe 上这些字段是空的，资源管理器里看属性全是「-」，
+    也看不出装的是哪个版本；这里按 config 的版本号生成后交给 spec。
+    """
+    parts = [int(x) for x in (version.split(".") + ["0", "0", "0"])[:4]]
+    tuple4 = ", ".join(str(p) for p in parts)
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    VERSION_FILE.write_text(
+        "VSVersionInfo(\n"
+        "  ffi=FixedFileInfo(\n"
+        f"    filevers=({tuple4}),\n"
+        f"    prodvers=({tuple4}),\n"
+        "    mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0,\n"
+        "    date=(0, 0)\n"
+        "  ),\n"
+        "  kids=[\n"
+        "    StringFileInfo([\n"
+        "      StringTable(\n"
+        "        '080404B0',\n"
+        "        [StringStruct('CompanyName', 'Nibmark'),\n"
+        "         StringStruct('FileDescription', 'Nibmark — 本地 Markdown 编辑器'),\n"
+        f"         StringStruct('FileVersion', '{version}'),\n"
+        "         StringStruct('InternalName', 'Nibmark'),\n"
+        "         StringStruct('LegalCopyright', 'BSD-3-Clause'),\n"
+        "         StringStruct('OriginalFilename', 'Nibmark.exe'),\n"
+        "         StringStruct('ProductName', 'Nibmark'),\n"
+        f"         StringStruct('ProductVersion', '{version}')])\n"
+        "    ]),\n"
+        "    VarFileInfo([VarStruct('Translation', [2052, 1200])])\n"
+        "  ]\n"
+        ")\n",
+        encoding="utf-8")
+    log(f"写入版本资源 {version} → {VERSION_FILE.relative_to(ROOT)}")
 
 
 def clean():
@@ -99,6 +165,9 @@ def main(argv=None):
 
     if not args.keep_build:
         clean()
+    version = app_version()
+    check_versions(version)
+    write_version_file(version)
     make_exe()
     prune()
     ship_notices()

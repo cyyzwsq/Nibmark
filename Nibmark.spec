@@ -1,4 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller 打包配置。
+
+版本资源（文件属性里的「文件版本 / 产品版本」）由 tools/build.py 在打包前
+按 nibmark/config.py 的 __version__ 生成到 build/version_info.txt，这里存在就用。
+"""
+import os
+from pathlib import Path
+
+ROOT = Path(os.path.abspath(SPECPATH))     # SPECPATH 本身就是 spec 所在目录
+_VER_FILE = ROOT / "build" / "version_info.txt"
 
 
 a = Analysis(
@@ -34,6 +44,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=['app.ico'],
+    version=str(_VER_FILE) if _VER_FILE.is_file() else None,
 )
 coll = COLLECT(
     exe,

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Nibmark"
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 # QSettings 身份。
 SETTINGS_ORG = "Nibmark"
