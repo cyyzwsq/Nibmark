@@ -79,6 +79,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from . import prefs
 from .command_palette import Command, CommandPalette
 from .config import (
     APP_NAME,
@@ -172,7 +173,14 @@ from .render import (
     standalone_page_html,
 )
 from .sample import SAMPLE_DOC
-from .search import excerpt, relative_label, search_folder
+from .search import (
+    excerpt,
+    relative_label,
+    replace_in_folder,
+    search_folder,
+    undo_replace,
+    write_replace_plans,
+)
 from .session import (
     ScopedStore,
     SessionState,
@@ -730,6 +738,7 @@ class _SearchPanel(QWidget):
         self._generation = 0
         self._cancel_event = None
         self._thread = None
+        self._undo_plans = []
 
         box = QVBoxLayout(self)
         box.setContentsMargins(8, 8, 8, 6)
@@ -760,11 +769,37 @@ class _SearchPanel(QWidget):
 
         self.case_box = opt("Aa", "区分大小写")
         self.whole_box = opt("全词", "全词匹配（只对英文单词生效，中文按原文匹配）")
-        self.regex_box = opt("正则", "按正则表达式匹配，替换请用 Ctrl+H")
+        self.regex_box = opt("正则", "按正则表达式匹配；替换模板里可以用 \\1 引用分组")
         self.regex_box.toggled.connect(
             lambda on: self.whole_box.setEnabled(not on))
         opts.addStretch(1)
         box.addLayout(opts)
+
+        repl_row = QHBoxLayout()
+        repl_row.setSpacing(6)
+        self.replace_edit = QLineEdit()
+        self.replace_edit.setPlaceholderText("替换为…（留空即删除）")
+        self.replace_edit.setClearButtonEnabled(True)
+        self.replace_edit.returnPressed.connect(self.replace_all)
+        repl_row.addWidget(self.replace_edit, 1)
+        self.replace_btn = QToolButton()
+        self.replace_btn.setObjectName("searchOpt")
+        self.replace_btn.setText("替换全部")
+        self.replace_btn.setToolTip("在整个文件夹里替换（先给预览，确认后才写文件）")
+        self.replace_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.replace_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.replace_btn.clicked.connect(self.replace_all)
+        repl_row.addWidget(self.replace_btn)
+        self.undo_btn = QToolButton()
+        self.undo_btn.setObjectName("searchOpt")
+        self.undo_btn.setText("撤销")
+        self.undo_btn.setToolTip("撤销上一次文件夹替换，把原文写回去")
+        self.undo_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.undo_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.undo_btn.clicked.connect(self.undo_last_replace)
+        self.undo_btn.setVisible(False)
+        repl_row.addWidget(self.undo_btn)
+        box.addLayout(repl_row)
 
         hint_row = QHBoxLayout()
         hint_row.setContentsMargins(0, 0, 0, 0)
@@ -881,6 +916,86 @@ class _SearchPanel(QWidget):
             return
         self._result = res
         self._fill(res, root)
+
+    # ------------------------------------------------------------ 替换
+    def _replace_scope(self):
+        """校验「替换」的前提条件，返回 (root, query) 或 None。"""
+        query = self._query()
+        if not query:
+            self.hint.setText("先输入要搜索的内容")
+            self.edit.setFocus()
+            return None
+        root = getattr(self._owner, "folder_root", None)
+        if not root:
+            self.hint.setText("先打开一个文件夹（文件 → 打开文件夹…），再替换")
+            return None
+        return root, query
+
+    def replace_all(self):
+        scope = self._replace_scope()
+        if scope is None:
+            return
+        root, query = scope
+        replacement = self.replace_edit.text()
+        try:
+            plan = replace_in_folder(
+                root, query, replacement,
+                case_sensitive=self.case_box.isChecked(),
+                whole_word=self.whole_box.isChecked(),
+                regex=self.regex_box.isChecked())
+        except ValueError as e:
+            self.hint.setText(str(e))
+            return
+        if not plan.plans:
+            extra = f"（{len(plan.errors)} 个文件读取或替换失败）" if plan.errors else ""
+            self.hint.setText(f"没有可替换的「{query}」（已扫描 {plan.files_scanned} 个文件）{extra}")
+            return
+
+        preview = "\n".join(
+            f"· {relative_label(p.path, root)}（{p.count} 处）" for p in plan.plans[:8])
+        if len(plan.plans) > 8:
+            preview += f"\n… 另有 {len(plan.plans) - 8} 个文件"
+        if plan.truncated:
+            preview += "\n（文件数已达上限，只列前 200 个）"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("替换全部")
+        box.setText(f"将在 {len(plan.plans)} 个文件里替换 {plan.total} 处，是否继续？")
+        box.setInformativeText("替换前会把原文留在内存里，写完可用「撤销」一键还原。")
+        box.setDetailedText(preview)
+        yes = box.addButton("替换", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(yes)
+        box.exec()
+        if box.clickedButton() is not yes:
+            return
+
+        try:
+            written = write_replace_plans(plan.plans)
+        except Exception as e:
+            self.hint.setText(f"替换失败：{e}")
+            QMessageBox.warning(self, "替换失败", str(e))
+            return
+        self._undo_plans = written
+        self.undo_btn.setVisible(True)
+        total = sum(p.count for p in written)
+        self._owner.statusBar().showMessage(
+            f"已替换 {total} 处 · {len(written)} 个文件，可用「撤销」还原", 8000)
+        self.run_search()
+
+    def undo_last_replace(self):
+        plans, self._undo_plans = self._undo_plans, []
+        if not plans:
+            return
+        try:
+            restored = undo_replace(plans)
+        except Exception as e:
+            self._undo_plans = plans
+            QMessageBox.warning(self, "撤销失败", str(e))
+            return
+        self.undo_btn.setVisible(False)
+        self._owner.statusBar().showMessage(f"已撤销替换，恢复 {restored} 个文件", 6000)
+        self.run_search()
 
     # ------------------------------------------------------------ 结果
     def _fill(self, res, root):
@@ -1469,6 +1584,8 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "打开主题文件夹", self.open_theme_folder)
         m.addSeparator()
         self._act(m, "设置…", self.open_settings, "Ctrl+,")
+        self._act(m, "导出设置…", self.export_settings_file)
+        self._act(m, "导入设置…", self.import_settings_file)
         m.addSeparator()
         self._act(m, "退出", self.close, "Ctrl+Q")
 
@@ -2194,6 +2311,61 @@ class NibmarkWindow(QMainWindow):
         if self.image_mode == "doc_folder":
             return "文档同名文件夹"
         return "文档同级 assets/"
+
+    # ------------------------------------------------------------ 设置搬运
+    def export_settings_file(self):
+        """把设置导成 JSON，换机器时带过去。只含设置，不含最近文件与会话。"""
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出设置", "nibmark-settings.json", "JSON (*.json)")
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        try:
+            text = prefs.dump(self.settings)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        except Exception as e:
+            QMessageBox.critical(self, "导出失败", f"设置导出失败：{e}")
+            return
+        self.statusBar().showMessage(
+            f"已导出设置：{Path(path).name} · {prefs.summary(prefs.collect(self.settings))}",
+            5000)
+
+    def import_settings_file(self):
+        """导入设置：先校验，再让用户确认覆盖范围，最后写回并提示重启。"""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入设置", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                values = prefs.parse(f.read())
+        except Exception as e:
+            QMessageBox.warning(self, "导入失败", f"这个文件不能被识别：\n{e}")
+            return
+        if not values:
+            QMessageBox.information(self, "没有可导入的设置", "文件里没有本程序认识的设置项。")
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("导入设置")
+        box.setText(f"将覆盖当前设置：{prefs.summary(values)}")
+        box.setInformativeText("最近打开、窗口布局、会话位置不受影响。\n"
+                               "字号、缩放、预览宽度和主题要重启后完全生效。")
+        yes = box.addButton("导入", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(yes)
+        box.exec()
+        if box.clickedButton() is not yes:
+            return
+        try:
+            written = prefs.apply(self.settings, values)
+        except Exception as e:
+            QMessageBox.critical(self, "导入失败", f"写入设置失败：{e}")
+            return
+        self.statusBar().showMessage(
+            f"已导入 {len(written)} 项设置，重启 Nibmark 后全部生效", 6000)
 
     # ------------------------------------------------------------ 自动保存
     def _load_autosave_seconds(self):

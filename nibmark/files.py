@@ -181,19 +181,22 @@ _BOMS = (
 )
 
 
-def read_text_file(path):
-    """读取文本文件并去掉 BOM。识别不了编码时抛出 UnicodeDecodeError。"""
+def read_text_with_meta(path):
+    """读文本并报告编码，返回 (text, encoding)。
+
+    有 BOM 时返回的 text 已去掉 BOM，encoding 是能原样写回的编码名
+    （`utf-8-sig` / `utf-16` / `utf-32`），批量替换时要靠它保住原文件编码。
+    """
     data = Path(path).read_bytes()
     for bom, enc in _BOMS:
         if data.startswith(bom):
-            return data.decode(enc)
+            return data.decode(enc), enc
     try:
-        return data.decode("utf-8")
+        return data.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
         pass
-    # gb18030 覆盖 gbk 且超集更大；不用 errors="replace"，避免静默产生乱码
     try:
-        return data.decode("gb18030")
+        return data.decode("gb18030"), "gb18030"
     except UnicodeDecodeError as exc:
         raise UnicodeDecodeError(
             exc.encoding, exc.object, exc.start, exc.end,
@@ -201,8 +204,15 @@ def read_text_file(path):
         ) from None
 
 
-def write_text_file(path, text):
-    """原子写入 UTF-8 文本：先写同目录临时文件，再 os.replace 替换目标。
+def read_text_file(path):
+    """读取文本文件并去掉 BOM。识别不了编码时抛出 UnicodeDecodeError。"""
+    return read_text_with_meta(path)[0]
+
+
+def write_text_file(path, text, encoding="utf-8"):
+    """原子写入文本：先写同目录临时文件，再 os.replace 替换目标。
+
+    `encoding` 默认 UTF-8；批量替换会传原文件的编码（含 BOM 的编码会照原样写回）。
 
     Windows 上杀软 / 索引器 / 文件监视偶尔会短暂锁住新文件导致 PermissionError，
     对 replace 做有限次短重试，仍失败则清理临时文件并抛错。
@@ -211,7 +221,7 @@ def write_text_file(path, text):
     parent = target.parent if str(target.parent) else Path(".")
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+        with os.fdopen(fd, "w", encoding=encoding, newline="") as f:
             f.write(text)
         for attempt in range(6):
             try:

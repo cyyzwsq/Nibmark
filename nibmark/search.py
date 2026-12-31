@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .files import read_text_file
+from .files import read_text_file, read_text_with_meta, write_text_file
 
 # 和文件树保持一致：Markdown 与纯文本
 TEXT_SUFFIXES = {".md", ".markdown", ".mdown", ".txt"}
@@ -143,6 +143,107 @@ def search_folder(root, query, case_sensitive=False, whole_word=False,
             result.truncated = True
             break
     return result
+
+
+@dataclass
+class FileReplace:
+    """一个文件上的替换计划：替换前后全文与命中数，`before` 兼作撤销快照。"""
+
+    path: str
+    count: int
+    before: str
+    after: str
+    encoding: str = "utf-8"
+
+
+@dataclass
+class ReplaceResult:
+    plans: list = field(default_factory=list)
+    files_scanned: int = 0
+    files_skipped: int = 0
+    errors: list = field(default_factory=list)
+    truncated: bool = False
+
+    @property
+    def total(self):
+        return sum(p.count for p in self.plans)
+
+    def __len__(self):
+        return len(self.plans)
+
+
+def _replacement_callable(replacement, use_regex):
+    """正则模式下 `\\1` 要生效，普通模式下替换文本按字面量处理。"""
+    if use_regex:
+        return replacement
+    return lambda _m: replacement
+
+
+def _check_not_zero_width(pattern):
+    """会匹配空串的正则（`^`、`a*` 之类）替换起来等于全文插桩，直接拒绝。"""
+    if pattern.match(""):
+        raise ValueError("这个表达式能匹配空字符串，无法安全替换，请写得更具体一些")
+
+
+def replace_in_folder(root, query, replacement, case_sensitive=False,
+                      whole_word=False, regex=False,
+                      max_files=200, max_bytes=MAX_FILE_BYTES, cancel=None):
+    """扫一遍文件夹，算出每个文件替换后的全文，不写盘。
+
+    返回 ReplaceResult：`plans` 里每个文件带 before / after / count / encoding，
+    调用方可以先给用户看「会改几个文件、几处」，确认后再 `write_replace_plans`。
+    """
+    pattern = build_pattern(query, case_sensitive, whole_word, regex)
+    _check_not_zero_width(pattern)
+    repl = _replacement_callable(replacement, regex)
+    result = ReplaceResult()
+    root = Path(root)
+    if not root.is_dir():
+        return result
+
+    for path in iter_documents(root, max_bytes, cancel):
+        if cancel and cancel():
+            break
+        if len(result.plans) >= max_files:
+            result.truncated = True
+            break
+        if looks_binary(path):
+            result.files_skipped += 1
+            continue
+        try:
+            text, encoding = read_text_with_meta(path)
+        except Exception as e:
+            result.files_skipped += 1
+            result.errors.append((str(path), str(e)))
+            continue
+        result.files_scanned += 1
+        try:
+            after, count = pattern.subn(repl, text)
+        except (re.error, IndexError) as e:
+            # 正则是合法的，但替换模板里的分组引用不存在；只报这一个文件
+            result.errors.append((str(path), f"替换模板有误：{e}"))
+            continue
+        if count and after != text:
+            result.plans.append(FileReplace(str(path), count, text, after, encoding))
+    return result
+
+
+def write_replace_plans(plans):
+    """把替换计划写回磁盘（原子写入、保留原编码），返回写成功的计划列表。"""
+    written = []
+    for plan in plans:
+        write_text_file(plan.path, plan.after, plan.encoding)
+        written.append(plan)
+    return written
+
+
+def undo_replace(plans):
+    """撤销：把 before 写回去，返回恢复的文件数。"""
+    restored = 0
+    for plan in plans:
+        write_text_file(plan.path, plan.before, plan.encoding)
+        restored += 1
+    return restored
 
 
 def relative_label(path, root):
