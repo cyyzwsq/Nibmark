@@ -4,6 +4,7 @@ from nibmark.render import (
     _code_html,
     heading_lines,
     inline_katex_css,
+    inline_local_images,
     page_html,
     render_markdown,
     sanitize_html,
@@ -217,6 +218,31 @@ class StandaloneExportTests(unittest.TestCase):
         body, _ = render_markdown("正文")
         with self.assertRaises(OSError):
             standalone_page_html(body, THEMES["default"], libs_dir="no-such-dir")
+
+    def test_local_images_are_inlined_and_remote_images_are_left_alone(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.png").write_bytes(b"\x89PNG\r\n")
+            body = ('<p><img src="a.png"><img src="https://example.com/x.png">'
+                    '<img src="data:image/png;base64,AAAA"></p>')
+            out, count, skipped = inline_local_images(body, tmp)
+            self.assertEqual(count, 1)
+            self.assertEqual(skipped, 2)
+            self.assertIn("data:image/png;base64,", out)
+            self.assertIn('src="https://example.com/x.png"', out)
+            self.assertIn('src="data:image/png;base64,AAAA"', out)
+
+    def test_missing_and_oversized_images_are_left_as_original_src(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "big.png").write_bytes(b"x" * 9)
+            body = '<img src="missing.png"><img src="big.png">'
+            out, count, skipped = inline_local_images(body, tmp, max_bytes=8)
+            self.assertEqual((count, skipped), (0, 2))
+            self.assertIn('src="missing.png"', out)
+            self.assertIn('src="big.png"', out)
 
 
 class HeadingLineTests(unittest.TestCase):

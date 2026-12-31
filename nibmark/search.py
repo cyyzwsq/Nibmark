@@ -68,10 +68,12 @@ def build_pattern(query, case_sensitive=False, whole_word=False, regex=False):
     return re.compile(pattern, flags)
 
 
-def _scan_text(text, pattern, path, limit):
+def _scan_text(text, pattern, path, limit, cancel=None):
     """在一段文本里找命中，最多返回 limit 条。"""
     hits = []
     for number, line in enumerate(text.splitlines(), 1):
+        if cancel and cancel():
+            break
         for m in pattern.finditer(line):
             hits.append(Hit(str(path), number, m.start() + 1, line,
                             m.start(), m.end()))
@@ -89,10 +91,12 @@ def looks_binary(path):
         return True
 
 
-def iter_documents(root, max_bytes=MAX_FILE_BYTES):
+def iter_documents(root, max_bytes=MAX_FILE_BYTES, cancel=None):
     """按稳定顺序遍历候选文件；跳过隐藏目录、依赖目录与超大文件。"""
     root = Path(root)
     for dirpath, dirnames, filenames in os.walk(root):
+        if cancel and cancel():
+            return
         dirnames[:] = sorted(
             d for d in dirnames
             if d not in SKIP_DIRS and not d.startswith(".")
@@ -110,7 +114,8 @@ def iter_documents(root, max_bytes=MAX_FILE_BYTES):
 
 
 def search_folder(root, query, case_sensitive=False, whole_word=False,
-                  regex=False, max_hits=MAX_HITS, max_bytes=MAX_FILE_BYTES):
+                  regex=False, max_hits=MAX_HITS, max_bytes=MAX_FILE_BYTES,
+                  cancel=None):
     """在 root 下递归搜索，返回 SearchResult。正则非法时抛 ValueError。"""
     pattern = build_pattern(query, case_sensitive, whole_word, regex)
     result = SearchResult()
@@ -118,7 +123,9 @@ def search_folder(root, query, case_sensitive=False, whole_word=False,
     if not root.is_dir():
         return result
 
-    for path in iter_documents(root, max_bytes):
+    for path in iter_documents(root, max_bytes, cancel):
+        if cancel and cancel():
+            break
         if looks_binary(path):
             result.files_skipped += 1
             continue
@@ -129,7 +136,9 @@ def search_folder(root, query, case_sensitive=False, whole_word=False,
             continue
         result.files_scanned += 1
         remaining = max_hits - len(result.hits)
-        result.hits.extend(_scan_text(text, pattern, path, remaining))
+        result.hits.extend(_scan_text(text, pattern, path, remaining, cancel))
+        if cancel and cancel():
+            break
         if len(result.hits) >= max_hits:
             result.truncated = True
             break

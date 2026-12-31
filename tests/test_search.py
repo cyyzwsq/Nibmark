@@ -81,6 +81,12 @@ class FolderSearchTests(TempTreeCase):
         self.assertIn("关键词", first.text)
         self.assertEqual(first.text[first.start:first.end], "关键词")
 
+    def test_cancel_callback_stops_search(self):
+        self.write("a.md", "needle\n")
+        res = search_folder(self.root, "needle", cancel=lambda: True)
+        self.assertEqual(res.hits, [])
+        self.assertEqual(res.files_scanned, 0)
+
     def test_only_markdown_and_text_files(self):
         self.write("a.md", "needle")
         self.write("b.txt", "needle")

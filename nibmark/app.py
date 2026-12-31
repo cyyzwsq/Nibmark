@@ -10,6 +10,7 @@ from .config import APP_NAME, RES_DIR, SETTINGS_ORG, __version__
 from .errors import install_excepthook, log_path
 from .single import InstanceServer, notify_running_instance, resolve_target
 from .window import NibmarkWindow
+from .window_manager import WindowManager
 
 
 def _show_crash(text):
@@ -37,12 +38,14 @@ def _raise_window(win):
     win.activateWindow()
 
 
-def _handoff(win, argv, cwd):
+def _handoff(win, argv, cwd, manager=None):
     """已有窗口收到第二个进程的消息：打开它的文件，并把自己拿到前台。"""
     target = resolve_target(argv, cwd)
-    if target:
+    if manager is not None:
+        manager.handoff(target, win)
+    elif target:
         win.open_startup_target(target)
-    _raise_window(win)
+        _raise_window(win)
 
 
 def main():
@@ -68,11 +71,15 @@ def main():
     if notify_running_instance(args):
         return 0
 
-    win = NibmarkWindow()
-    win.show()
+    manager = WindowManager(app, NibmarkWindow)
+    app.new_window = manager.new_window
+    app.find_window_for_file = manager.find_window_for_file
+    win = manager.restore_main()
+    manager.restore_previous()
 
     server = InstanceServer()
-    server.messageReceived.connect(lambda argv, cwd: _handoff(win, argv, cwd))
+    server.messageReceived.connect(
+        lambda argv, cwd: _handoff(win, argv, cwd, manager))
     server.start()
 
     if args:

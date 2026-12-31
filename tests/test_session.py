@@ -44,6 +44,71 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(state.folder, "D:/notes")
         self.assertEqual((state.cursor, state.scroll), (42, 120))
 
+    def test_tabs_and_active_roundtrip(self):
+        store = FakeStore()
+        session.write_session(store, session.SessionState(
+            tabs=["D:/notes/a.md", "D:/notes/b.md"],
+            active="D:/notes/b.md"))
+        state = session.read_session(store)
+        self.assertEqual(state.tabs, ["D:/notes/a.md", "D:/notes/b.md"])
+        self.assertEqual(state.active, "D:/notes/b.md")
+
+    def test_tabs_dict_roundtrip(self):
+        store = FakeStore()
+        session.write_session(store, session.SessionState(tabs=[
+            {"path": "D:/notes/a.md", "cursor": 12, "scroll": 4},
+            {"path": "D:/notes/b.md", "cursor": 24, "scroll": 8},
+        ]))
+        state = session.read_session(store)
+        self.assertEqual(state.tabs[0]["cursor"], 12)
+        self.assertEqual(state.tabs[1]["scroll"], 8)
+
+    def test_invalid_tabs_fall_back_to_empty(self):
+        store = FakeStore({"session/tabs": "{broken"})
+        state = session.read_session(store)
+        self.assertEqual(state.tabs, [])
+
+    def test_scoped_store_isolated(self):
+        from nibmark.session import ScopedStore
+        store = FakeStore()
+        first = ScopedStore(store, "main")
+        second = ScopedStore(store, "other")
+        first.setValue("session/last_file", "a.md")
+        second.setValue("session/last_file", "b.md")
+        self.assertEqual(first.value("session/last_file"), "a.md")
+        self.assertEqual(second.value("session/last_file"), "b.md")
+
+    def test_scoped_store_view_state_isolated(self):
+        store = FakeStore()
+        main = session.ScopedStore(store, "main")
+        other = session.ScopedStore(store, "other")
+        main.setValue("ui/geometry", "main-geometry")
+        other.setValue("ui/geometry", "other-geometry")
+        self.assertEqual(main.value("ui/geometry"), "main-geometry")
+        self.assertEqual(other.value("ui/geometry"), "other-geometry")
+
+    def test_main_scope_falls_back_to_legacy_global_session(self):
+        store = FakeStore({"session/last_file": "D:/legacy.md"})
+        main = session.ScopedStore(store, "main")
+        other = session.ScopedStore(store, "other")
+        self.assertEqual(main.value("session/last_file"), "D:/legacy.md")
+        self.assertIsNone(other.value("session/last_file"))
+
+    def test_workspace_roundtrip(self):
+        store = FakeStore()
+        session.write_session(store, session.SessionState(
+            workspace=["D:/notes", "D:/archive"]))
+        state = session.read_session(store)
+        self.assertEqual(state.workspace, ["D:/notes", "D:/archive"])
+
+    def test_workspace_file_roundtrip(self):
+        store = FakeStore()
+        session.write_session(store, session.SessionState(
+            workspace_file="D:/workspaces/project.json"))
+        state = session.read_session(store)
+        self.assertEqual(state.workspace_file,
+                         "D:/workspaces/project.json")
+
     def test_invalid_numbers_fall_back(self):
         store = FakeStore({"session/cursor": "x", "session/scroll": None})
         state = session.read_session(store)
@@ -98,6 +163,19 @@ class RecoveryTests(unittest.TestCase):
         (self.folder / recovery.DRAFT_TEXT).write_text("x", encoding="utf-8")
         (self.folder / recovery.DRAFT_META).write_text("{broken", encoding="utf-8")
         self.assertIsNone(recovery.load_draft(self.folder))
+
+    def test_draft_slots_are_independent_and_listed(self):
+        recovery.save_draft_slot("tab-1", "第一份", "D:/a.md", 3, 7,
+                                 folder=self.folder)
+        recovery.save_draft_slot("tab-2", "第二份", "D:/b.md", 5, 9,
+                                 folder=self.folder)
+        self.assertEqual(recovery.list_draft_slots(self.folder),
+                         ["tab-1", "tab-2"])
+        text, meta = recovery.load_draft_slot("tab-2", self.folder)
+        self.assertEqual(text, "第二份")
+        self.assertEqual((meta["cursor"], meta["scroll"]), (5, 9))
+        recovery.clear_draft_slot("tab-1", self.folder)
+        self.assertEqual(recovery.list_draft_slots(self.folder), ["tab-2"])
 
     def test_should_offer_recovery_rules(self):
         self.assertFalse(recovery.should_offer_recovery("   ", None))
