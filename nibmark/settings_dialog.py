@@ -51,7 +51,7 @@ class SettingsDialog(QDialog):
                  font_size=DEFAULT_FONT_SIZE, word_wrap=True, syntax_highlight=True,
                  line_numbers=True, target_words=0,
                  theme="default", themes=(), preview_width=PREVIEW_WIDTH_DEFAULT,
-                 image_compress=True):
+                 image_compress=True, auto_pair=True):
         super().__init__(parent)
         self.setWindowTitle("设置")
         self.setMinimumWidth(560)
@@ -66,7 +66,7 @@ class SettingsDialog(QDialog):
             self._build_appearance_tab(theme, themes, preview_width), "外观")
         self.tabs.addTab(
             self._build_editor_tab(font_size, word_wrap, syntax_highlight,
-                                   line_numbers, target_words),
+                                   line_numbers, target_words, auto_pair),
             "编辑器")
         self.tabs.addTab(
             self._build_image_tab(mode, folder, naming, autosave, image_compress),
@@ -174,7 +174,7 @@ class SettingsDialog(QDialog):
 
     # ---------------------------------------------------------------- 编辑器页
     def _build_editor_tab(self, font_size, word_wrap, syntax_highlight, line_numbers,
-                          target_words=0):
+                          target_words=0, auto_pair=True):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(14, 14, 14, 12)
@@ -211,6 +211,13 @@ class SettingsDialog(QDialog):
         self.lineno_check.setChecked(bool(line_numbers))
         layout.addWidget(self.lineno_check)
         layout.addWidget(self._tip("行号栏随字号一起缩放；当前行用主题色的浅底色标出来。"))
+
+        self.pair_check = QCheckBox("括号与引号自动配对")
+        self.pair_check.setChecked(bool(auto_pair))
+        layout.addWidget(self.pair_check)
+        layout.addWidget(self._tip("敲 ( [ { ` \" ' 时自动补后半，光标停在中间；"
+                                   "选中文字再敲则整体包起来。跟在文字后面的括号不补，"
+                                   "以免写 (word 时被强行收尾。视图菜单里也有开关。"))
 
         target_row = QHBoxLayout()
         target_row.setContentsMargins(0, 6, 0, 0)
@@ -371,6 +378,7 @@ class SettingsDialog(QDialog):
         self.wrap_check.setChecked(True)
         self.syntax_check.setChecked(True)
         self.lineno_check.setChecked(True)
+        self.pair_check.setChecked(True)
         self.target_spin.setValue(0)
         self._sync_enabled()
 
@@ -396,6 +404,7 @@ class SettingsDialog(QDialog):
             "word_wrap": self.wrap_check.isChecked(),
             "syntax_highlight": self.syntax_check.isChecked(),
             "line_numbers": self.lineno_check.isChecked(),
+            "auto_pair": self.pair_check.isChecked(),
             "target_words": self.target_spin.value(),
         }
 

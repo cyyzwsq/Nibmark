@@ -80,6 +80,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import prefs
+from .autopair import handle_backspace, handle_typing
 from .command_palette import Command, CommandPalette
 from .config import (
     APP_NAME,
@@ -88,6 +89,7 @@ from .config import (
     FONT_SIZE_MAX,
     FONT_SIZE_MIN,
     HIGHLIGHT_DIR,
+    KEY_AUTO_PAIR,
     KEY_AUTO_SAVE,
     KEY_FONT_SIZE,
     KEY_IMAGE_COMPRESS,
@@ -294,6 +296,7 @@ class _Editor(QPlainTextEdit):
         super().__init__(parent)
         self._window = window
         self._line_numbers = True
+        self._auto_pair = True
         self._centered = False
         self._gutter_bg = QColor("#f6f8fa")
         self._gutter_line = QColor("#e5e7eb")
@@ -320,6 +323,12 @@ class _Editor(QPlainTextEdit):
 
     def line_numbers_visible(self):
         return self._line_numbers
+
+    def set_auto_pair(self, on):
+        self._auto_pair = bool(on)
+
+    def auto_pair_enabled(self):
+        return self._auto_pair
 
     def line_band_color(self):
         return QColor(self._line_band)
@@ -455,6 +464,23 @@ class _Editor(QPlainTextEdit):
     def keyPressEvent(self, event):                # noqa: N802
         key = event.key()
         mods = event.modifiers()
+        # 只认"纯打字"：带 Ctrl / Alt 的组合键一律交给 Qt
+        plain = not (mods & (Qt.KeyboardModifier.ControlModifier
+                             | Qt.KeyboardModifier.AltModifier
+                             | Qt.KeyboardModifier.MetaModifier))
+        if self._auto_pair and plain:
+            cur = self.textCursor()
+            if key == Qt.Key.Key_Backspace:
+                if handle_backspace(cur):
+                    self.setTextCursor(cur)   # textCursor() 是副本，改完要还回去
+                    self.ensureCursorVisible()
+                    return
+            else:
+                text = event.text()
+                if text and text.isprintable() and handle_typing(cur, text):
+                    self.setTextCursor(cur)
+                    self.ensureCursorVisible()
+                    return
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (mods & Qt.KeyboardModifier.ShiftModifier):
             if self._continue_list_or_quote():
                 return
@@ -1086,6 +1112,7 @@ class NibmarkWindow(QMainWindow):
         self.word_wrap = self._load_flag(KEY_WORD_WRAP, True)
         self.syntax_highlight = self._load_flag(KEY_SYNTAX_HL, True)
         self.line_numbers = self._load_flag(KEY_LINE_NUMBERS, True)
+        self.auto_pair = self._load_flag(KEY_AUTO_PAIR, True)
         self.target_words = self._load_target_words()
         self.format_bar_visible = self._load_flag(KEY_TOOLBAR, True)
         self.focus_mode = False
@@ -1211,6 +1238,7 @@ class NibmarkWindow(QMainWindow):
         self.highlighter = MarkdownHighlighter(
             self.editor.document(), self.current_theme(), self.syntax_highlight)
         self.editor.set_line_numbers_visible(self.line_numbers)
+        self.editor.set_auto_pair(self.auto_pair)
         # 查找高亮与“当前行”底色共用 extraSelections：各存一份，合成后再设给编辑器
         self._find_selections = []
         self._band_color = self.editor.line_band_color()
@@ -1664,6 +1692,8 @@ class NibmarkWindow(QMainWindow):
                                           checkable=True, checked=self.line_numbers)
         self.act_wrap = self._act(m, "自动换行", self.toggle_word_wrap, "Alt+Z",
                                   checkable=True, checked=self.word_wrap)
+        self.act_auto_pair = self._act(m, "括号自动配对", self.toggle_auto_pair,
+                                       checkable=True, checked=self.auto_pair)
         zoom_in = self._act(m, "放大", self.zoom_in, "Ctrl+=")
         zoom_in.setShortcuts([
             QKeySequence("Ctrl+="),
@@ -2259,6 +2289,7 @@ class NibmarkWindow(QMainWindow):
                              font_size=self.font_size, word_wrap=self.word_wrap,
                              syntax_highlight=self.syntax_highlight,
                              line_numbers=self.line_numbers,
+                             auto_pair=self.auto_pair,
                              target_words=self.target_words,
                              theme=self.theme_name,
                              themes=[(key, self._theme_label(key),
@@ -2276,6 +2307,7 @@ class NibmarkWindow(QMainWindow):
         self.word_wrap = editor["word_wrap"]
         self.syntax_highlight = editor["syntax_highlight"]
         self.line_numbers = editor["line_numbers"]
+        self.auto_pair = editor["auto_pair"]
         self.target_words = editor["target_words"]
         appearance = dlg.appearance_settings()
         self.preview_width = appearance["preview_width"]
@@ -2288,6 +2320,7 @@ class NibmarkWindow(QMainWindow):
         self.settings.setValue(KEY_WORD_WRAP, self.word_wrap)
         self.settings.setValue(KEY_SYNTAX_HL, self.syntax_highlight)
         self.settings.setValue(KEY_LINE_NUMBERS, self.line_numbers)
+        self.settings.setValue(KEY_AUTO_PAIR, self.auto_pair)
         self.settings.setValue(KEY_TARGET_WORDS, self.target_words)
         self.settings.setValue(KEY_PREVIEW_WIDTH, self.preview_width)
         self.settings.sync()
@@ -2299,7 +2332,8 @@ class NibmarkWindow(QMainWindow):
             self.render_now(force=True)
         self._refresh_status(self.current_text())
         for attr, value in (("act_wrap", self.word_wrap),
-                            ("act_line_numbers", self.line_numbers)):
+                            ("act_line_numbers", self.line_numbers),
+                            ("act_auto_pair", self.auto_pair)):
             act = getattr(self, attr, None)
             if act is not None:
                 act.blockSignals(True)
@@ -2575,6 +2609,21 @@ class NibmarkWindow(QMainWindow):
         self.statusBar().showMessage(
             "行号与当前行：" + ("显示" if self.line_numbers else "隐藏"), 1500)
 
+    def toggle_auto_pair(self, checked=None):
+        if checked is None:
+            checked = not getattr(self, "auto_pair", True)
+        self.auto_pair = bool(checked)
+        act = getattr(self, "act_auto_pair", None)
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(self.auto_pair)
+            act.blockSignals(False)
+        self.settings.setValue(KEY_AUTO_PAIR, self.auto_pair)
+        self.settings.sync()
+        self.editor.set_auto_pair(self.auto_pair)
+        self.statusBar().showMessage(
+            "括号自动配对：" + ("开启" if self.auto_pair else "关闭"), 1500)
+
     def toggle_word_wrap(self, checked=None):
         if checked is None:
             checked = not getattr(self, "word_wrap", True)
@@ -2600,6 +2649,7 @@ class NibmarkWindow(QMainWindow):
         self._apply_editor_font()
         self._apply_word_wrap()
         self.editor.set_line_numbers_visible(self.line_numbers)
+        self.editor.set_auto_pair(self.auto_pair)
         self._refresh_extra_selections()
         highlighter = getattr(self, "highlighter", None)
         if highlighter is not None:

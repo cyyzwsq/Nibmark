@@ -71,6 +71,7 @@ KEY_TOOLBAR = "ui/toolbar"              # 格式工具条显隐
 KEY_ZOOM = "ui/zoom"                    # 视图缩放（0.7 ~ 2.0）
 KEY_PREVIEW_WIDTH = "ui/preview_width"  # 预览正文最大宽度（px）：0 表示铺满
 KEY_IMAGE_COMPRESS = "images/compress"  # 粘贴大图自动压缩（长边上限 1920 px）
+KEY_AUTO_PAIR = "editor/auto_pair"      # 括号/引号自动配对
 
 # ---- PDF 导出偏好 ----
 KEY_PDF_PAPER = "export/pdf_paper"          # A4 | A5 | B5 | Letter

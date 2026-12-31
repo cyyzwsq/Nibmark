@@ -8,6 +8,7 @@
 import json
 
 from .config import (
+    KEY_AUTO_PAIR,
     KEY_AUTO_SAVE,
     KEY_FONT_SIZE,
     KEY_IMAGE_COMPRESS,
@@ -44,6 +45,7 @@ SPECS = {
     KEY_WORD_WRAP: bool,
     KEY_SYNTAX_HL: bool,
     KEY_LINE_NUMBERS: bool,
+    KEY_AUTO_PAIR: bool,
     KEY_TARGET_WORDS: int,
     KEY_TOOLBAR: bool,
     KEY_ZOOM: float,
