@@ -21,7 +21,7 @@
 - **括号与引号自动配对**：敲 `(` `[` `{` `` ` `` `"` `'` 自动补后半、光标停中间；右边已有同名字符时再敲是跳过而不是重复插入；光标在空的一对中间按退格两个一起删。跟在文字后面的括号不补、代码围栏 ``` 不配对、粘贴与输入法上屏不介入；有选区时敲开括号是包起来且选区保持。每次改动算一步撤销。「视图 → 括号自动配对」或 `设置 → 编辑器` 可关闭，默认开启。
 - **自定义快捷键**：`帮助 → 自定义快捷键…` 列出全部 46 条带键位的命令，逐条改键、按退格清空（表示不绑定）、可筛选、可一键恢复默认；同一键位重复绑定时底部实时提示、确定前再确认一次。只保存与默认不同的条目（`ui/shortcuts` 里的 JSON），跟随「导出设置…」一起搬机器；没改过的命令不动，查找的 F3 / Ctrl+G 等备用键保留。
 - **规模基线**：新增 `tests/test_scale.py`，用 10 万字量级的合成文档钉住渲染、标题扫描、定位建索引与重复定位的耗时上限，一旦出现 O(n²) 级别的改动会立刻失败。
-- **统一构建入口**：`tools/build.py` 一次完成清目录 → PyInstaller（走 `Nibmark.spec`）→ 删 DevTools 资源 → 复制 LICENSE 与许可清单 → Inno Setup 出安装包，支持 `--no-installer` / `--keep-build`；`打包exe.bat`、`setup.bat` 改为薄封装，不再各自维护一份打包命令。
+- **统一构建入口**：`tools/build.py` 一次完成清目录 → PyInstaller（走 `Nibmark.spec`）→ 删 DevTools 资源 → 复制 LICENSE 与许可清单 → Inno Setup 出安装包，支持 `--no-installer` / `--keep-build`；`build-exe.bat`、`setup.bat` 改为薄封装，不再各自维护一份打包命令。
 - **CI**：`.github/workflows/ci.yml` 在 Windows + Python 3.10 / 3.12 上跑 `ruff`、全量 `pytest`（offscreen）与导入冒烟；新增 `requirements-dev.txt`。
 
 ### 变更
@@ -32,6 +32,8 @@
 - `Nibmark.exe` 现在带 Windows 版本资源（`build/version_info.txt` 由构建脚本按 `config.__version__` 生成），文件属性里能看出装的是哪一版；资源管理器里以前这四栏是空的。
 - 导出 PDF 不再固定 A4 / 12 mm，默认值与旧行为一致，老用户不改设置也看不出差别。
 - 主题下拉里显示的就是主题名本身（`极客黑` 而不是 `极客黑 ·自定义`），来源改由分组标题表达。
+- 启动脚本与打包脚本改用英文名：`run.bat`、`build-exe.bat`（原来的中文名在部分命令行、CI 日志里显示成乱码）；`setup.bat` 保持不变，三个脚本都只是 `tools/build.py` / `main.py` 的薄封装。
+- README 重写主题一章：去掉第三方编辑器的对比说明，改为讲本程序的 `body` / `article` 容器、CSS 变量、Pygments 类名与相对路径规则，并新增目录导航。
 
 ### 修复
 

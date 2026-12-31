@@ -4,7 +4,11 @@
 >
 > 当前版本 **1.2.0**（更新内容见 [CHANGELOG.md](CHANGELOG.md)）。
 
-一个纯本地运行的 Markdown 编辑器：左边是文件树 / 大纲 / 搜索，中间写源码，右边实时预览。菜单栏仿 VS Code，所有功能都能从菜单点。主题、代码高亮、公式、流程图全部离线。
+一个纯本地运行的 Markdown 编辑器：左边是文件树 / 大纲 / 搜索，中间写源码，右边实时预览。菜单栏仿 VS Code，所有功能都能从菜单点。主题、代码高亮、公式、流程图全部离线，正文与设置都留在本机。
+
+- **平台**：Windows 10 / 11（x64），源码方式也支持 Python 3.9+ 的其它桌面环境
+- **许可**：BSD-3-Clause，第三方组件与分发义务见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- **不联网**：没有账号、没有云端、没有遥测；唯一的外部访问是你自己文档里的远程图片
 
 ![Nibmark 浅色主题](docs/screenshots/ui-light.png)
 
@@ -16,11 +20,25 @@
 
 ![Nibmark 大纲与源码联动](docs/screenshots/ui-outline.png)
 
+## 目录
+
+| 章节 | 里面有什么 |
+| --- | --- |
+| [一、先跑起来](#一先跑起来) | 双击 `run.bat` 或命令行启动 |
+| [二、功能清单](#二功能清单) | 功能总表 + 每个功能的用法（[版本历史](#版本历史) · [自动配对](#自动配对) · [自定义快捷键](#自定义快捷键) · [导出 PDF 的版式与页码](#导出-pdf-的版式与页码) 都在这一章） |
+| [三、目录结构](#三目录结构) | 每个模块负责什么 |
+| [四、图片存哪里](#四图片存哪里设置里可改) | 三种图片存放策略 |
+| [五、自定义主题](#五自定义主题核心玩法) | 写一份 CSS 换整套配色 |
+| [六、打包成 exe](#六打包成-exe) | `build-exe.bat` / `setup.bat` 与安装包 |
+| [七、开发与测试](#七开发与测试) | 跑测试、改代码前该知道的事 |
+| [八、常见问题](#八常见问题) | 启动、预览、导出、字体 |
+| [九、技术说明](#九技术说明) | 架构与几个关键实现 |
+
 ---
 
 ## 一、先跑起来
 
-**方式 1：双击 `启动.bat`**（Windows 最省事）
+**方式 1：双击 `run.bat`**（Windows 最省事，脚本会自动找可用的 Python）
 
 **方式 2：命令行**
 
@@ -429,8 +447,9 @@ Nibmark/
 ├─ requirements-dev.txt        开发依赖（pytest / ruff / pyinstaller）
 ├─ pyproject.toml              测试与静态检查配置
 ├─ THIRD_PARTY_NOTICES.md      第三方组件许可清单（安装包也会带）
-├─ 启动.bat                    双击运行
-├─ 打包exe.bat                 一键打包 exe（转调 tools/build.py）
+├─ run.bat                     双击运行（源码方式启动）
+├─ build-exe.bat               一键打包 exe（转调 tools/build.py）
+├─ setup.bat                   打包并出安装包（转调 tools/build.py）
 ├─ libs/                       离线资源：katex + fonts + mermaid
 ├─ themes/                     ← 自定义主题放这里
 │  ├─ your-theme.css
@@ -459,23 +478,30 @@ Nibmark/
 
 ## 五、自定义主题（核心玩法）
 
-### 1. 直接用 Typora 主题
+主题就是一份 CSS：程序把它注入预览页，顺便从里面读底色和强调色，用来给界面、大纲、行号栏、Mermaid 配深浅色。所以换主题不只是预览变样，整个窗口的配色会一起跟着走。
+
+### 1. 放一份 CSS 进来
 
 1. 菜单 **文件 → 打开主题文件夹**；
-2. 把 Typora 的 `.css`（`%APPDATA%\Typora\themes\` 里那个）复制进来；
-3. 点 **「视图 → 重新加载主题」**——下拉框的「我的主题」组里立刻多一项 `xxx`，**不用重启**（随包的 CSS 主题单独排在「随包主题」组，两组不会混在一起）。
+2. 把 `.css` 文件复制进去（也可以在里面建子目录，会被递归扫描）；
+3. 点 **视图 → 重新加载主题**——下拉框的「我的主题」组里立刻多一项 `xxx`，**不用重启**（随包的 CSS 主题单独排在「随包主题」组，两组不会混在一起）。
 
-### 2. Typora 主题的已知差异（重要）
+想深一点改也可以直接改仓库里的 `themes/`：`themes/*.css` 是随包主题，`themes/highlight/*.css` 是代码块配色，两者都随安装包分发。
 
-| Typora 写法 | 在本编辑器里 | 说明 |
+### 2. 写主题时要守的几条约定
+
+程序注入预览页的 HTML 结构是固定的：`body` 包一层 `article`，标题、段落、表格、代码块都在 `article` 里。写 CSS 时对齐这几点，样式才会生效：
+
+| 写法 | 结果 | 说明 |
 | --- | --- | --- |
-| `#write { ... }` | 不生效 | 这是 Typora 的编辑区容器，本程序用 `article` / `body`，全局把 `#write` 替换成 `body` 即可 |
-| `--bg-color` 等变量 | 部分生效 | 预览里的 `:root` 变量照常生效；取界面配色时也会读 `--bg` / `--bg-color`、`--fg` / `--text-color`、`--accent` 作为兜底 |
-| CodeMirror 的代码配色 | 不生效 | 本程序代码块是 Pygments 的 `.highlight .k/.s/.c` 类，见下一节 |
-| `@import` 网络字体 | 离线时失效 | 本地字体用相对路径放 `themes/` 下 |
-| 图片背景 | 相对路径可用 | 加载主题时自动把 CSS 里的相对 `url(...)` 改写成相对该 `.css` 文件所在目录的绝对路径，不受文档位置影响 |
+| `article { ... }` / `body { ... }` | 生效 | 预览的正文容器就是这两个，全局字号、行高、最大宽度都挂在这里 |
+| `:root { --bg-color: ...; --accent: ... }` | 生效 | CSS 变量照常可用；程序也会读 `--bg` / `--bg-color`、`--fg` / `--text-color`、`--accent`，作界面配色的兜底 |
+| 代码块 `.highlight .k / .s / .c` | 生效 | 代码高亮是 Pygments 的类，见下一节 |
+| 相对路径图片 `url(images/x.png)` | 可用 | 加载时自动改写成相对该 `.css` 所在目录的绝对路径，不受文档位置影响 |
+| 网络字体 `@import url(https://...)` | 离线时失效 | 本地字体用相对路径放 `themes/` 下 |
+| 编辑区专用容器选择器 | 不生效 | 本程序的编辑区是 Qt 控件、不跑 CSS，只有预览页吃主题 |
 
-> 程序会尝试从 `body { background-color / color }`（支持 `#hex` 和 `rgb(...)`）里读取底色，自动判断明暗，用来给界面、Mermaid 配暗色还是亮色；强调色取 `--accent` 或链接颜色。主题下拉按来源分组：内置主题、随包主题（`themes/` 随程序一起发的）、我的主题（用户自己放进来的）。如果自定义主题的 CSS 文件名和内置主题同名，会以 `custom:原名` 单独列一项，不会覆盖内置主题。
+> 程序会尝试从 `body { background-color / color }` 读出底色（`#hex` 与 `rgb(...)` 都支持），自动判断明暗，用来给界面和 Mermaid 选暗色还是亮色；强调色取 `--accent` 或链接颜色。主题下拉按来源分三组：内置主题、随包主题（`themes/` 随程序发的）、我的主题（用户自己放进来的）。自定义主题与内置主题同名时，会以 `custom:原名` 单独列一项，不会覆盖内置主题。
 
 ### 3. 自定义代码配色（自动同名匹配）
 
@@ -500,7 +526,7 @@ Nibmark/
 
 ### 一键脚本
 
-双击 `打包exe.bat`（只出 exe 目录）或 `setup.bat`（连安装包一起出），两个 bat 现在都只是薄封装，真正干活的是 `tools/build.py`：
+双击 `build-exe.bat`（只出 exe 目录）或 `setup.bat`（连安装包一起出），两个 bat 都只是薄封装，真正干活的是 `tools/build.py`：
 
 ```bat
 python tools\build.py                 rem 出 exe + 安装包
@@ -508,7 +534,7 @@ python tools\build.py --no-installer  rem 只出 exe
 python tools\build.py --keep-build    rem 保留 build\ 中间目录，便于排查
 ```
 
-脚本按顺序做五件事：清掉旧的 `build\ dist\` → 用 `Nibmark.spec` 打目录版 → 删掉 DevTools 调试资源（省 84 MB）→ 把 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` 复制进产物 → 找到 `ISCC.exe` 出安装包。任一步失败都会停下并打印原因，不会出现「exe 打好了但安装包是上一版」这种情况。
+脚本按顺序做这几件事：核对 `config.py` 与 `setup.iss` 的版本号 → 生成 Windows 版本资源 `build\version_info.txt` → 清掉旧的 `build\` `dist\` → 用 `Nibmark.spec` 打目录版 → 删掉 DevTools 调试资源（省 84 MB）→ 把 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` 复制进产物 → 找到 `ISCC.exe` 出安装包。任一步失败都会停下并打印原因，不会出现「exe 打好了但安装包是上一版」这种情况；机器上没装 Inno Setup 时只出 exe 目录，并提示你装哪一版。
 
 产物在 `dist\Nibmark\Nibmark.exe` 与 `installer\Nibmark-Setup-<版本>.exe`，**exe 发的时候整个 `Nibmark` 文件夹一起发**。
 

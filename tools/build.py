@@ -6,7 +6,7 @@
     python tools/build.py --no-installer # 只出 dist/Nibmark
     python tools/build.py --keep-build   # 不清 build/ 与 dist/（增量打包，调试用）
 
-`打包exe.bat` 与 `setup.bat` 都是这个脚本的薄封装，避免两份命令各写一遍、
+`build-exe.bat` 与 `setup.bat` 都是这个脚本的薄封装，避免两份命令各写一遍、
 打出来的包不一样。
 """
 import argparse

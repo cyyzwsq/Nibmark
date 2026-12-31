@@ -128,7 +128,7 @@ README 第一节即强调「直接用 Typora 主题」，用户带着"Typora 免
 | --- | --- |
 | `nibmark/window.py` 4859 行、`NibmarkWindow` 单类约 200 个方法，承载界面装配 + 文件操作 + 搜索 + 导出 + 会话 | 任何新功能都改主窗口，回归面随功能线性增长；无法并行开发；不敢重构 |
 | **1.1.0 已发布，但 `nibmark/window_manager.py`、`nibmark/workspace.py` 及两个测试文件仍未入库**（`git status` 显示未跟踪） | 发布物与仓库不一致，出问题无法回滚、无法复现 |
-| 两份构建脚本不一致：`setup.bat` 与 `打包exe.bat` 的 `--exclude-module` 不同、清理的 devtools 文件不同、一个删 `Nibmark.spec` 一个不删 | 每次打包产物可能不同，问题不可复现 |
+| 两份构建脚本不一致：`setup.bat` 与 `build-exe.bat` 的 `--exclude-module` 不同、清理的 devtools 文件不同、一个删 `Nibmark.spec` 一个不删 | 每次打包产物可能不同，问题不可复现 |
 | 仓库无 CI（无 `.github`），`requirements.txt` 仅 `>=` 无 lock | 实测本机 `unittest discover` 仅跑通 123 项纯逻辑用例，11 个模块因缺 PyQt6 直接导入失败——**测试存在，但没人保证它能跑** |
 | 1.0.0 与 1.1.0 **同日（2026-12-29）发布**，1.1.0 一次含约 39 项功能 + 161 个新用例 | 与"可以长期用"的目标冲突；大版本回归面过大；建议 2 周一个小版本、单版本功能上限 5 项 |
 
@@ -243,7 +243,7 @@ README 第一节即强调「直接用 Typora 主题」，用户带着"Typora 免
 
 ## 附录：本次评审的核实方式
 
-- 阅读 `README.md`（47 KB）、`CHANGELOG.md`、`CODE_REVIEW.md`、`LICENSE`、`pyproject.toml`、`requirements.txt`、`Nibmark.spec`、`setup.iss`、`setup.bat`、`打包exe.bat`；
+- 阅读 `README.md`（47 KB）、`CHANGELOG.md`、`CODE_REVIEW.md`、`LICENSE`、`pyproject.toml`、`requirements.txt`、`Nibmark.spec`、`setup.iss`、`setup.bat`、`build-exe.bat`；
 - 通读 `nibmark/` 全部模块的方法骨架，重点核查 `window.py`（4859 行）、`render.py`（821 行）、`images.py`、`settings_dialog.py`、`window_manager.py`；
 - 检索确认：无 front matter 处理、无 HTML→Markdown 粘贴、无拼写检查/自动配对、缩进硬编码 4 空格、PDF 固定 A4 且无页码、搜索无替换、主题自定义标记逻辑；
 - `git status` / `git log` 确认未提交模块与提交习惯（常规提交信息规范，历史清晰）；
