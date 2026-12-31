@@ -18,7 +18,7 @@ from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 from xml.sax.saxutils import escape
 
-from .render import render_markdown
+from .render import render_markdown, split_front_matter
 
 _NS = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
@@ -585,7 +585,9 @@ class _Exporter:
                 self.blocks(node.children, quote=quote)
 
     def build(self, md_text, title):
-        html, _ = render_markdown(md_text or "")
+        # front matter 是给编辑器/静态站用的元信息，不进 Word 正文
+        _, body_text = split_front_matter(md_text or "")
+        html, _ = render_markdown(body_text)
         parser = _TreeParser()
         parser.feed(html)
         parser.close()

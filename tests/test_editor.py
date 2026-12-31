@@ -467,14 +467,18 @@ class AutosaveTests(unittest.TestCase):
 
     def test_settings_dialog_appearance_roundtrip(self):
         from nibmark.settings_dialog import SettingsDialog
-        themes = [("default", "默认", False), ("nord", "Nord", False),
-                  ("极客黑", "极客黑", True)]
+        themes = [("default", "默认", "内置主题"), ("nord", "Nord", "内置主题"),
+                  ("极客黑", "极客黑", "用户主题")]
         dlg = SettingsDialog(None, theme="极客黑", themes=themes,
                              preview_width=980)
         appearance = dlg.appearance_settings()
         self.assertEqual(appearance["theme"], "极客黑")
         self.assertEqual(appearance["preview_width"], 980)
-        self.assertIn("自定义", dlg.theme_combo.currentText())
+        # 主题名直接显示，不再拼「·自定义」；来源改由分组标题表达
+        self.assertEqual(dlg.theme_combo.currentText(), "极客黑")
+        labels = [dlg.theme_combo.itemText(i)
+                  for i in range(dlg.theme_combo.count())]
+        self.assertIn("— 用户主题 —", labels)
         self.assertIn("980", dlg.width_note.text())
 
         idx = dlg.width_combo.findData(0)

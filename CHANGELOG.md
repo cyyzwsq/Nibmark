@@ -2,6 +2,39 @@
 
 版本号与 `nibmark/config.py` 的 `__version__`、`setup.iss` 的 `AppVer` 保持一致。
 
+## 未发布（1.2.0）
+
+按 `PRODUCT_REVIEW.md` 的 P0 / P1 清单落地，重点补「合规可见、导出可控、粘贴可用、工程可维护」四块。
+
+### 新增
+
+- **导出 PDF 的版式选项**：导出前弹面板选**纸张**（A4 / A5 / B5 / Letter）、**方向**（纵 / 横）、**页边距**（12 / 20 / 25 mm），可选**页码**（页脚居中「第 N / M 页」）与**页眉标题**，可勾「记住这些设置」下次沿用；页数估算按所选版心换算，生成期有可取消的进度对话框，取消会清掉半成品。
+- **PDF 页码与页眉**：`pdfstamp.py` 用 `QPdfWriter` 按原页尺寸画透明覆盖层、再用 pypdf 逐页合并；pypdf 缺失或合并失败只降级提示，不改坏已生成的 PDF。
+- **网页 / Word 内容粘贴转 Markdown**：`htmlmd.py` 自己解析 HTML（标准库 `HTMLParser`，不引新依赖），封面标题、段落、嵌套列表、引用、代码块（识别 `language-*`）、GFM 表格、粗斜体、删除线、行内代码、链接、图片与分割线；`script` / `style` / `head` 整树丢弃，`javascript:` / `vbscript:` / `#` 链接不生成，未知标签透明穿透，转换失败回落纯文本。
+- **front matter 支持**：文件开头 `---` 包起来的 YAML 元信息在预览里显示为虚线卡片（不会被当成表格或代码块），标题行号扫描与 Word 导出都跳过这一段，导出 PDF 也不再印出一坨代码块。
+- **图片落盘前压缩**：长边超 1920 px 等比缩小，JPEG / WebP 质量 85 重编码，BMP 转 PNG，先按 EXIF 摆正方向；压完反而更大就保留原文件。可在「设置 → 图片与保存」关闭。截图自动写 `alt="截图"`，拖入文件用文件名做 alt。
+- **主题下拉分组**：按来源分成「内置主题 / 随包主题 / 我的主题」，带分隔线与非交互组标题；随包 CSS 主题不再被标成「·自定义」，菜单里的主题项同步改成三级子菜单。
+- **第三方许可可见**：新增 `THIRD_PARTY_NOTICES.md`，逐项列出 PyQt6（GPLv3 / 商业双授权）、Qt、Python-Markdown、Pygments、pypdf、KaTeX、Mermaid、PyInstaller、Inno Setup 的许可证与分发义务；「帮助 → 开源组件与许可」直接可看，关于框补一行许可摘要，安装包加许可页与说明页。
+- **统一构建入口**：`tools/build.py` 一次完成清目录 → PyInstaller（走 `Nibmark.spec`）→ 删 DevTools 资源 → 复制 LICENSE 与许可清单 → Inno Setup 出安装包，支持 `--no-installer` / `--keep-build`；`打包exe.bat`、`setup.bat` 改为薄封装，不再各自维护一份打包命令。
+- **CI**：`.github/workflows/ci.yml` 在 Windows + Python 3.10 / 3.12 上跑 `ruff`、全量 `pytest`（offscreen）与导入冒烟；新增 `requirements-dev.txt`。
+
+### 变更
+
+- `requirements.txt` 给 PyQt6 / PyQt6-WebEngine / Markdown 加上版本上限，并加入可选依赖 `pypdf`（缺了只没有页码，其余功能正常）。
+- 设置里「图片与保存」页新增图片压缩开关，恢复默认会一并勾回。
+- `Nibmark.spec` 的 datas 补 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`、excludes 补 `numpy`；`.gitignore` 放行 `Nibmark.spec`，spec 纳入版本库。
+- 导出 PDF 不再固定 A4 / 12 mm，默认值与旧行为一致，老用户不改设置也看不出差别。
+- 主题下拉里显示的就是主题名本身（`极客黑` 而不是 `极客黑 ·自定义`），来源改由分组标题表达。
+
+### 修复
+
+- pypdf 7 起会移除「对未挂到 writer 的页面调用 `replace_contents`」，页码合并改为 `PdfWriter(clone_from=...)` 后再 `merge_page`，避免升级后页码静默失效。
+- `htmlmd` 的行内标签（`a` / `code` / `img` / `br` / `strong`）在段落内会被块渲染器吞掉，导致链接、行内代码与 `<br>` 换行丢失；改为块 / 行内分层渲染后修复。
+
+### 测试
+
+新增 56 个用例：HTML 转 Markdown（18）、front matter（8）、图片压缩（11）、PDF 版式（11）、PDF 页码（8）。全部用例 359 个通过，`ruff check` 无告警。
+
 ## 1.1.0 — 2026-12-29
 
 从「能用的编辑器」补齐成「可以长期用的产品」：写作时的视觉反馈、关掉再开的连续性、异常退出时的数据安全，三块各补了一环。

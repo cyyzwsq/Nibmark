@@ -12,6 +12,7 @@ import re
 import uuid
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 import markdown
 
@@ -288,18 +289,55 @@ def _flatten(tokens, out):
     return out
 
 
+# YAML front matter：开头一段 `---` 包起来的元信息（Obsidian / Hugo / Hexo 都这么写）。
+# 只认"至少有一行 key: value"的块，避免把文档开头的分割线误判成元信息。
+_FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\n(?P<meta>.*?)\n---[ \t]*(?:\n|\Z)", re.S)
+_YAML_KEY_RE = re.compile(r"^[ \t]*[^\s:#][^:\n]*:", re.M)
+
+
+def split_front_matter(text):
+    """拆出 (元信息原文, 正文)。没有 front matter 时返回 ("", 原文)。"""
+    text = text or ""
+    m = _FRONT_MATTER_RE.match(text)
+    if not m:
+        return "", text
+    meta = m.group("meta")
+    if not meta.strip() or not _YAML_KEY_RE.search(meta):
+        return "", text
+    return meta, text[m.end():]
+
+
+def front_matter_html(meta):
+    """元信息渲染成一张浅色卡片：能看见，但不参与标题层级与大纲。"""
+    return '<pre class="frontmatter">%s</pre>' % html.escape(meta)
+
+
+def _front_matter_lines(text):
+    """front matter 占掉的行数（用于让行号扫描跳过它）。"""
+    meta, rest = split_front_matter(text)
+    if not meta:
+        return 0, text
+    consumed = text[: len(text) - len(rest)]
+    lines = consumed.count("\n") + (0 if consumed.endswith("\n") else 1)
+    return lines, rest
+
+
 def render_markdown(md_text):
     """返回 (html_body, [(level, title, anchor)])"""
     stash = {}
     text = (md_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    meta, rest = split_front_matter(text)
     nonce = uuid.uuid4().hex[:10]
-    while nonce in text:                      # 极小概率撞上用户原文时换一个
+    while nonce in rest:                      # 极小概率撞上用户原文时换一个
         nonce = uuid.uuid4().hex[:10]
-    prepared = extract_blocks(text, stash, nonce)
+    prepared = extract_blocks(rest, stash, nonce)
     md = _markdown()
     md.reset()
     body = restore_blocks(md.convert(prepared), stash, nonce)
-    return sanitize_html(body), _flatten(getattr(md, "toc_tokens", []), [])
+    body = sanitize_html(body)
+    if meta:
+        body = front_matter_html(meta) + body
+    return body, _flatten(getattr(md, "toc_tokens", []), [])
 
 
 # 与 Python-Markdown 的 ATX 口径保持一致：`#标题`（无空格）也算标题，
@@ -313,12 +351,16 @@ def heading_lines(md_text):
 
     只认自己实现能可靠判断的形式：ATX（`#`）与 setext（下划 `===` / `---`），
     跳过围栏代码块与缩进代码，避免把代码里的 `#` 当成标题。
+    开头的 YAML front matter 整块跳过，否则它的收尾 `---` 会被当成 setext 标题，
+    与 `render_markdown()` 的 toc 对不上。
     返回顺序与 markdown 的 toc 顺序一致，窗口据此把大纲条目对回源码行。
     """
-    lines = (md_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    normalized = (md_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    skipped, rest = _front_matter_lines(normalized)
+    lines = rest.split("\n")
     out = []
     fence = None
-    for i, raw in enumerate(lines, 1):
+    for i, raw in enumerate(lines, skipped + 1):
         s = raw.strip()
         if fence:
             if s.startswith(fence):
@@ -331,8 +373,8 @@ def heading_lines(md_text):
         if m:
             out.append((len(m.group(1)), m.group(2).strip(), i))
             continue
-        if i >= 2 and _SETEXT_RE.match(raw):
-            prev = lines[i - 2]
+        if i >= skipped + 2 and _SETEXT_RE.match(raw):
+            prev = lines[i - 2 - skipped]
             body = prev.strip()
             # 上一行得是普通文本：空行、列表、引用、表格、缩进代码都不算
             if body and not body.startswith(("#", ">", "|", "-", "*", "+", "`")) \
@@ -403,6 +445,10 @@ img{max-width:100%;border-radius:6px;}
 .code-wrap>pre{margin:0;background:var(--code-bg);border:1px solid var(--line);border-radius:8px;
   padding:16px 18px;overflow-x:auto;font:13.5px/1.62 Consolas,"SF Mono",Menlo,monospace;}
 .code-wrap>pre code{background:none;padding:0;color:var(--fg);}
+/* YAML front matter：当元信息卡展示，而不是被当成一条分割线 */
+.frontmatter{margin:.2em 0 1.4em;padding:10px 14px;border:1px dashed var(--line);
+  border-radius:8px;background:var(--code-bg);color:var(--sub);white-space:pre-wrap;
+  font:12.5px/1.65 Consolas,"SF Mono",Menlo,monospace;}
 @media print{
   body{background:#ffffff !important;color:#1f2328 !important;padding:0;}
   article{max-width:none;}
@@ -758,3 +804,63 @@ def standalone_page_html(body, theme, highlight_extra="", libs_dir=None):
         _inline_safe(init_js, "script"),
         "</script>\n</body>\n</html>\n",
     ])
+
+
+_IMG_SRC_RE = re.compile(
+    r"(<img\b[^>]*?\bsrc\s*=\s*)(?:(['\"])(.*?)\2|([^\s>]+))",
+    flags=re.I | re.S)
+_MAX_INLINE_IMAGE_BYTES = 20 * 1024 * 1024
+
+
+def inline_local_images(body, base_dir, max_bytes=_MAX_INLINE_IMAGE_BYTES):
+    """把 Markdown 生成的本地 img src 转成 data URI。
+
+    返回 (HTML, 内联张数, 跳过张数)。网络图、data URI、缺失文件和超过
+    max_bytes 的文件会保留原 src；调用方应在状态栏说明跳过原因。
+    """
+    base = Path(base_dir) if base_dir else None
+    inlined = 0
+    skipped = 0
+
+    def repl(m):
+        nonlocal inlined, skipped
+        quote = m.group(2) or ""
+        raw = m.group(3) if quote else m.group(4)
+        src = html.unescape(raw or "").strip()
+        lower = src.lower()
+        if (not src or lower.startswith(("http://", "https://", "data:",
+                                         "mailto:", "ftp://", "//"))
+                or src.startswith("#")):
+            skipped += 1
+            return m.group(0)
+        target = src.split("#", 1)[0].split("?", 1)[0]
+        target = unquote(target)
+        if target.lower().startswith("file://"):
+            parsed = urlparse(target)
+            target = parsed.path
+        if target.startswith("/D:/") and re.match(r"^/[A-Za-z]:/", target):
+            target = target[1:]
+        path = Path(target)
+        if not path.is_absolute():
+            if base is None:
+                skipped += 1
+                return m.group(0)
+            path = base / path
+        try:
+            data = path.read_bytes()
+        except OSError:
+            skipped += 1
+            return m.group(0)
+        if len(data) > max_bytes:
+            skipped += 1
+            return m.group(0)
+        mime = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        uri = "data:%s;base64,%s" % (
+            mime, base64.b64encode(data).decode("ascii"))
+        inlined += 1
+        prefix = m.group(1)
+        if quote:
+            return prefix + quote + uri + quote
+        return prefix + uri
+
+    return _IMG_SRC_RE.sub(repl, body or ""), inlined, skipped

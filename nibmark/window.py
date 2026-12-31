@@ -15,7 +15,7 @@ from PyQt6.QtCore import (
     QDir,
     QFile,
     QFileSystemWatcher,
-    QMarginsF,
+    QObject,
     QPoint,
     QRect,
     QRegularExpression,
@@ -23,8 +23,10 @@ from PyQt6.QtCore import (
     QSize,
     QSortFilterProxyModel,
     Qt,
+    QThread,
     QTimer,
     QUrl,
+    pyqtSignal,
 )
 from PyQt6.QtGui import (
     QAction,
@@ -36,8 +38,6 @@ from PyQt6.QtGui import (
     QIcon,
     QImage,
     QKeySequence,
-    QPageLayout,
-    QPageSize,
     QPainter,
     QPalette,
     QTextBlockFormat,
@@ -64,9 +64,11 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QProgressDialog,
     QPushButton,
     QSplitter,
     QStackedWidget,
+    QTabBar,
     QTextEdit,
     QToolBar,
     QToolButton,
@@ -87,10 +89,16 @@ from .config import (
     HIGHLIGHT_DIR,
     KEY_AUTO_SAVE,
     KEY_FONT_SIZE,
+    KEY_IMAGE_COMPRESS,
     KEY_IMAGE_DIR,
     KEY_IMAGE_MODE,
     KEY_IMAGE_NAMING,
     KEY_LINE_NUMBERS,
+    KEY_PDF_HEADER,
+    KEY_PDF_LANDSCAPE,
+    KEY_PDF_MARGIN,
+    KEY_PDF_PAGENUM,
+    KEY_PDF_PAPER,
     KEY_PREVIEW_WIDTH,
     KEY_SYNTAX_HL,
     KEY_TARGET_WORDS,
@@ -131,21 +139,33 @@ from .files import (
     write_text_file,
 )
 from .highlight import MarkdownHighlighter
+from .htmlmd import html_to_markdown
+from .imageopt import optimize_bytes, optimize_image
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
 from .locate import SourceIndex, match_task, task_lines
+from .pdf_dialog import PAPERS as PDF_PAPERS
+from .pdf_dialog import PdfExportDialog, build_layout
 from .pdfinfo import page_count
+from .pdfstamp import stamp_pdf
 from .recovery import (
     clear_draft,
+    clear_draft_slot,
+    clear_draft_slots,
     draft_cursor,
+    draft_dir,
+    draft_scroll,
     draft_summary,
+    list_draft_slots,
     load_draft,
-    save_draft,
+    load_draft_slot,
+    save_draft_slot,
     should_offer_recovery,
 )
 from .refcheck import missing_images
 from .render import (
     HAS_PYGMENTS,
     heading_lines,
+    inline_local_images,
     page_html,
     render_markdown,
     resolve_assets,
@@ -154,6 +174,7 @@ from .render import (
 from .sample import SAMPLE_DOC
 from .search import excerpt, relative_label, search_folder
 from .session import (
+    ScopedStore,
     SessionState,
     choose_startup,
     is_first_run,
@@ -167,6 +188,7 @@ from .treeinfo import matches as tree_matches
 from .treeinfo import normalize_needle, relative_crumb
 from .typography import check_typography
 from .typography_dialog import TypographyDialog
+from .workspace import load_workspace, save_workspace
 
 # 窗口几何 / 分栏 / 面板显隐（QSettings 键）
 KEY_UI_GEOMETRY = "ui/geometry"
@@ -178,6 +200,8 @@ KEY_RECENT_FILES = "files/recent"
 MAX_RECENT = 10
 KEY_RECENT_FOLDERS = "files/recent_folders"
 MAX_RECENT_FOLDERS = 6
+KEY_RECENT_WORKSPACES = "files/recent_workspaces"
+MAX_RECENT_WORKSPACES = 10
 
 SHORTCUT_HELP = [
     ("文件", [
@@ -221,6 +245,13 @@ SHORTCUT_HELP = [
 
 def _make_settings() -> QSettings:
     return QSettings(SETTINGS_ORG, SETTINGS_APP)
+
+
+def _to_int(value, default=0):
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return default
 
 
 class _LineNumberArea(QWidget):
@@ -663,6 +694,30 @@ class _TreeFilter(QSortFilterProxyModel):
         return tree_matches(model.fileName(idx), self._needle)
 
 
+class _SearchWorker(QObject):
+    finished = pyqtSignal(object, object)
+
+    def __init__(self, root, query, case_sensitive, whole_word, regex,
+                 cancel_event):
+        super().__init__()
+        self._root = root
+        self._query = query
+        self._case_sensitive = case_sensitive
+        self._whole_word = whole_word
+        self._regex = regex
+        self._cancel_event = cancel_event
+
+    def search(self):
+        try:
+            res = search_folder(
+                self._root, self._query, self._case_sensitive,
+                self._whole_word, self._regex,
+                cancel=self._cancel_event.is_set)
+            self.finished.emit(res, None)
+        except Exception as e:
+            self.finished.emit(None, e)
+
+
 class _SearchPanel(QWidget):
     """侧栏第三页：在打开的文件夹里全文搜索，点结果跳到对应行。"""
 
@@ -672,6 +727,9 @@ class _SearchPanel(QWidget):
         super().__init__(parent)
         self._owner = owner
         self._result = None
+        self._generation = 0
+        self._cancel_event = None
+        self._thread = None
 
         box = QVBoxLayout(self)
         box.setContentsMargins(8, 8, 8, 6)
@@ -708,10 +766,20 @@ class _SearchPanel(QWidget):
         opts.addStretch(1)
         box.addLayout(opts)
 
+        hint_row = QHBoxLayout()
+        hint_row.setContentsMargins(0, 0, 0, 0)
+        hint_row.setSpacing(6)
         self.hint = QLabel("输入关键词，回车搜索整个文件夹")
         self.hint.setObjectName("searchHint")
         self.hint.setWordWrap(True)
-        box.addWidget(self.hint)
+        hint_row.addWidget(self.hint, 1)
+        self.cancel_btn = QToolButton()
+        self.cancel_btn.setText("取消")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setVisible(False)
+        self.cancel_btn.clicked.connect(self.cancel_search)
+        hint_row.addWidget(self.cancel_btn)
+        box.addLayout(hint_row)
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("searchTree")
@@ -743,6 +811,7 @@ class _SearchPanel(QWidget):
     def on_folder_changed(self):
         """切文件夹后旧结果全部作废，别让人点进别的目录。"""
         self.timer.stop()
+        self.cancel_search()
         self.tree.clear()
         self._result = None
         root = getattr(self._owner, "folder_root", None)
@@ -757,6 +826,7 @@ class _SearchPanel(QWidget):
     def run_search(self):
         self.timer.stop()
         query = self._query()
+        self.cancel_search()
         self.tree.clear()
         self._result = None
         if not query:
@@ -766,18 +836,49 @@ class _SearchPanel(QWidget):
         if not root:
             self.hint.setText("先打开一个文件夹（文件 → 打开文件夹…），再搜索")
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
-        try:
-            res = search_folder(root, query, self.case_box.isChecked(),
-                                self.whole_box.isChecked(), self.regex_box.isChecked())
-        except ValueError as e:                 # 正则写错等，直接说人话
-            self.hint.setText(str(e))
+        self._generation += 1
+        generation = self._generation
+        from threading import Event
+        cancel_event = Event()
+        self._cancel_event = cancel_event
+        thread = QThread(self)
+        worker = _SearchWorker(
+            root, query, self.case_box.isChecked(),
+            self.whole_box.isChecked(), self.regex_box.isChecked(),
+            cancel_event)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.search)
+        worker.finished.connect(
+            lambda res, error, g=generation, r=root:
+            self._search_finished(g, res, error, r))
+        worker.finished.connect(lambda *_: thread.quit())
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        self._thread = thread
+        self.hint.setText("正在搜索…")
+        self.cancel_btn.setVisible(True)
+        thread.start()
+
+    def cancel_search(self):
+        was_running = self._thread is not None
+        self._generation += 1
+        if self._cancel_event is not None:
+            self._cancel_event.set()
+        self._cancel_event = None
+        self._thread = None
+        self.cancel_btn.setVisible(False)
+        if was_running:
+            self.hint.setText("已取消搜索")
+
+    def _search_finished(self, generation, res, error, root):
+        if generation != self._generation:
             return
-        except Exception as e:
-            self.hint.setText(f"搜索失败：{e}")
+        self._thread = None
+        self._cancel_event = None
+        self.cancel_btn.setVisible(False)
+        if error is not None:
+            self.hint.setText(str(error))
             return
-        finally:
-            QApplication.restoreOverrideCursor()
         self._result = res
         self._fill(res, root)
 
@@ -825,7 +926,7 @@ class _SearchPanel(QWidget):
 
 
 class NibmarkWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, restore_session=True, session_scope="main"):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         icon_path = RES_DIR / "app.ico"
@@ -838,6 +939,9 @@ class NibmarkWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.settings = _make_settings()
+        self.session_scope = session_scope
+        self.session_store = ScopedStore(self.settings, session_scope)
+        self._draft_folder = draft_dir(session_scope)
         self.current_file = None
         self._dirty = False
         self.theme_name = self.settings.value(KEY_THEME, "default")
@@ -846,6 +950,8 @@ class NibmarkWindow(QMainWindow):
         self.image_mode = self.settings.value(KEY_IMAGE_MODE, MODE_DOC_ASSETS)
         self.image_dir = self.settings.value(KEY_IMAGE_DIR, "")
         self.image_naming = self.settings.value(KEY_IMAGE_NAMING, "uuid")
+        self.image_compress = self._load_flag(KEY_IMAGE_COMPRESS, True)
+        self.pdf_options = self._load_pdf_options()
 
         # 自动保存：0 表示关闭；默认 30 秒
         self.autosave_seconds = self._load_autosave_seconds()
@@ -870,8 +976,10 @@ class NibmarkWindow(QMainWindow):
 
         self.assets = resolve_assets()
         self.custom_themes = {}
+        self.custom_origin = {}
         self.highlight_css = {}
         self.folder_root = None
+        self.workspace_file = None
 
         # 预览更新状态：内容 / 主题 / 基址组成签名，签名不变就走增量更新
         self._page_ready = False
@@ -885,10 +993,19 @@ class NibmarkWindow(QMainWindow):
         self._pending_pdf = None
         self._pdf_pages = 0
         self._pdf_token = 0
+        self._pdf_options = None
+        self._pdf_pending_after = None
+        self._pdf_progress = None
         self._recovering = False
         self._skip_draft_prompt = False
         self._typography_dialog = None
         self._command_palette = None
+        self._tab_seq = 0
+        self._tab_states = {}
+        self._tab_id = None
+        self._tab_switching = False
+        self._loading_tab = False
+        self.folder_roots = []
 
         THEME_DIR.mkdir(parents=True, exist_ok=True)
         HIGHLIGHT_DIR.mkdir(parents=True, exist_ok=True)
@@ -917,6 +1034,7 @@ class NibmarkWindow(QMainWindow):
         # 最近打开文件 + 外部修改监听
         self.recent_files = self._load_recent_files()
         self.recent_folders = self._load_recent_folders()
+        self.recent_workspaces = self._load_recent_workspaces()
         self._disk_mtime = None
         self._watch_timer = QTimer(self)
         self._watch_timer.setSingleShot(True)
@@ -945,7 +1063,10 @@ class NibmarkWindow(QMainWindow):
         self.preview.page().pdfPrintingFinished.connect(self._on_pdf_written)
 
         # 恢复上次会话；首次运行才把示例文档当作欢迎页
-        self._start_session()
+        if restore_session:
+            self._start_session()
+        else:
+            self._create_tab(None, "", False)
         self._dirty = False
         self._update_title()
         self.apply_theme()
@@ -1176,6 +1297,15 @@ class NibmarkWindow(QMainWindow):
         wc.addWidget(self.welcome_files)
         wc.addWidget(self.welcome_folders_label)
         wc.addWidget(self.welcome_folders)
+        self.welcome_workspaces_label = QLabel("最近工作区")
+        self.welcome_workspaces_label.setObjectName("welcomeLabel")
+        self.welcome_workspaces = QListWidget()
+        self.welcome_workspaces.setObjectName("welcomeList")
+        self.welcome_workspaces.setFrameShape(QFrame.Shape.NoFrame)
+        self.welcome_workspaces.itemClicked.connect(
+            self._on_welcome_workspace)
+        wc.addWidget(self.welcome_workspaces_label)
+        wc.addWidget(self.welcome_workspaces)
         wc_hint = QLabel("也可以把 .md 文件拖进窗口")
         wc_hint.setObjectName("welcomeHint")
         wc_hint.setWordWrap(True)
@@ -1194,6 +1324,23 @@ class NibmarkWindow(QMainWindow):
         self.tree_filter_row.setVisible(False)
         self.empty_hint.setVisible(False)
         self.file_tree.setVisible(False)
+
+        self.workspace_tree = QTreeWidget()
+        self.workspace_tree.setObjectName("workspaceTree")
+        self.workspace_tree.setHeaderHidden(True)
+        self.workspace_tree.setFrameShape(QFrame.Shape.NoFrame)
+        self.workspace_tree.setIndentation(12)
+        self.workspace_tree.setUniformRowHeights(True)
+        self.workspace_tree.setMaximumHeight(180)
+        self.workspace_tree.setVisible(False)
+        self.workspace_tree.itemClicked.connect(self._on_workspace_tree_clicked)
+        self.workspace_tree.itemActivated.connect(self._on_workspace_tree_clicked)
+        self.workspace_tree.itemExpanded.connect(self._populate_workspace_item)
+        self.workspace_tree.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.workspace_tree.customContextMenuRequested.connect(
+            self.show_workspace_menu)
+        fp.addWidget(self.workspace_tree)
 
         # 页 1：大纲
         self.outline = QListWidget()
@@ -1249,6 +1396,14 @@ class NibmarkWindow(QMainWindow):
         hv = QVBoxLayout(holder)
         hv.setContentsMargins(0, 0, 0, 0)
         hv.setSpacing(0)
+        self.doc_tabs = QTabBar()
+        self.doc_tabs.setExpanding(False)
+        self.doc_tabs.setTabsClosable(True)
+        self.doc_tabs.setMovable(True)
+        self.doc_tabs.setDrawBase(False)
+        self.doc_tabs.currentChanged.connect(self._on_tab_changed)
+        self.doc_tabs.tabCloseRequested.connect(self._close_tab)
+        hv.addWidget(self.doc_tabs)
         hv.addWidget(self.find_bar)
         hv.addWidget(top, 1)
         self.setCentralWidget(holder)
@@ -1294,9 +1449,13 @@ class NibmarkWindow(QMainWindow):
         # ---- 文件 ----
         m = mb.addMenu("文件(&F)")
         self._act(m, "新建", self.new_file, "Ctrl+N")
+        self._act(m, "新窗口", self.new_window)
         self._act(m, "新建文件夹…", self.new_folder)
         self._act(m, "打开…", self.open_file, "Ctrl+O")
         self._act(m, "打开文件夹…", self.open_folder, "Ctrl+Shift+E")
+        self.workspace_menu = m.addMenu("工作区")
+        self._rebuild_workspace_menu()
+        self._refresh_workspace_tree()
         self.recent_menu = m.addMenu("最近打开")
         self._rebuild_recent_menu()
         m.addSeparator()
@@ -1398,6 +1557,7 @@ class NibmarkWindow(QMainWindow):
         # ---- 帮助 ----
         m = mb.addMenu("帮助(&H)")
         self._act(m, "快捷键一览", self.show_shortcuts, "F1")
+        self._act(m, "开源组件与许可", self.show_third_party_notices)
         self._act(m, "打开日志目录", self.open_log_folder)
         self._act(m, "关于 Nibmark", self.show_about)
 
@@ -1588,6 +1748,72 @@ class NibmarkWindow(QMainWindow):
             self._tree_filter_timer.timeout.connect(self._apply_tree_filter)
         self._tree_filter_timer.start()
 
+    def _refresh_workspace_tree(self):
+        tree = getattr(self, "workspace_tree", None)
+        if tree is None:
+            return
+        tree.clear()
+        roots = list(getattr(self, "folder_roots", []))
+        tree.setVisible(len(roots) > 1)
+        for root in roots:
+            item = QTreeWidgetItem([root.name])
+            item.setData(0, Qt.ItemDataRole.UserRole, str(root))
+            item.setToolTip(0, str(root))
+            item.setChildIndicatorPolicy(
+                QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+            item.addChild(QTreeWidgetItem(["…"]))
+            tree.addTopLevelItem(item)
+            item.setExpanded(True)
+            self._populate_workspace_item(item)
+
+    def _populate_workspace_item(self, item):
+        path_text = item.data(0, Qt.ItemDataRole.UserRole)
+        if not path_text:
+            return
+        path = Path(path_text)
+        if not path.is_dir():
+            return
+        if item.childCount() == 1 and item.child(0).text(0) == "…":
+            item.removeChild(item.child(0))
+        elif item.childCount():
+            return
+        try:
+            entries = sorted(os.scandir(path), key=lambda e: (not e.is_dir(), e.name.lower()))
+        except OSError:
+            return
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                continue
+            if not is_dir and entry.name.lower().endswith(
+                    (".md", ".markdown", ".mdown", ".txt")):
+                pass
+            elif not is_dir:
+                continue
+            child = QTreeWidgetItem([entry.name])
+            child.setData(0, Qt.ItemDataRole.UserRole, entry.path)
+            child.setToolTip(0, entry.path)
+            if is_dir:
+                child.setChildIndicatorPolicy(
+                    QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+                child.addChild(QTreeWidgetItem(["…"]))
+            item.addChild(child)
+
+    def _on_workspace_tree_clicked(self, item, _column=0):
+        path_text = item.data(0, Qt.ItemDataRole.UserRole)
+        if not path_text:
+            return
+        path = Path(path_text)
+        if path.is_file():
+            self.load_path(str(path))
+        elif path.is_dir():
+            if item.parent() is None:
+                self._switch_folder_root(str(path))
+                self.workspace_tree.setCurrentItem(item)
+            else:
+                item.setExpanded(not item.isExpanded())
+
     def _apply_tree_filter(self):
         needle = normalize_needle(self.tree_filter.text())
         self.tree_proxy.set_needle(needle)
@@ -1741,6 +1967,17 @@ class NibmarkWindow(QMainWindow):
         self.editor.setFocus()
         self.statusBar().showMessage(f"{target.name} · 第 {line} 行", 2500)
 
+    def open_file_paths(self):
+        """返回当前窗口中所有已打开文档路径，供窗口管理器冲突检查。"""
+        paths = []
+        for state in self._tab_states.values():
+            path = state.get("file")
+            if path and path not in paths:
+                paths.append(path)
+        if self.current_file and self.current_file not in paths:
+            paths.append(self.current_file)
+        return paths
+
     def _refresh_view_actions(self):
         pairs = (
             (self.act_outline, self.btn_outline, self.sidebar, "侧边栏"),
@@ -1851,6 +2088,7 @@ class NibmarkWindow(QMainWindow):
             self, "关于 Nibmark",
             f"<b>Nibmark</b> {__version__}<br><br>"
             f"本地 Markdown 编辑器，写作、预览、导出都不需要联网。<br><br>"
+            f"许可：BSD-3-Clause · 第三方组件见「帮助 → 开源组件与许可」<br>"
             f"主题 {len(self.all_themes())} 套 · Pygments 离线高亮 · KaTeX · Mermaid<br>"
             f"资源：{'本地离线' if self.assets['offline'] else 'CDN'}<br>"
             f"运行环境：Python {platform.python_version()} · "
@@ -1860,24 +2098,53 @@ class NibmarkWindow(QMainWindow):
             f"日志目录：{log_dir()}")
 
     # ------------------------------------------------------------ 设置
+    def show_third_party_notices(self):
+        """第三方组件与许可：安装包里同样有一份，保证二进制分发也有声明。"""
+        text = ""
+        for base in (RES_DIR, WORK_DIR, Path(__file__).resolve().parent.parent):
+            candidate = Path(base) / "THIRD_PARTY_NOTICES.md"
+            try:
+                if candidate.is_file():
+                    text = candidate.read_text(encoding="utf-8")
+                    break
+            except OSError:
+                continue
+        if not text:
+            text = (
+                "Nibmark 以 BSD-3-Clause 许可发布。\n\n"
+                "捆绑的第三方组件：\n"
+                "- Qt / PyQt6：GPLv3 或商业授权（见 https://www.riverbankcomputing.com）\n"
+                "- Python-Markdown：BSD\n"
+                "- Pygments：BSD-2-Clause\n"
+                "- KaTeX：MIT\n"
+                "- Mermaid：MIT\n"
+            )
+        box = QMessageBox(self)
+        box.setWindowTitle("开源组件与许可")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText("Nibmark 使用以下开源组件，许可与版权归各自作者所有。")
+        box.setDetailedText(text)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
+
     def open_settings(self):
         dlg = SettingsDialog(self, mode=self.image_mode, folder=self.image_dir,
                              naming=self.image_naming,
                              autosave=self.autosave_seconds,
+                             image_compress=self.image_compress,
                              font_size=self.font_size, word_wrap=self.word_wrap,
                              syntax_highlight=self.syntax_highlight,
                              line_numbers=self.line_numbers,
                              target_words=self.target_words,
                              theme=self.theme_name,
-                             themes=[(key,
-                                      self.all_themes().get(key, {}).get("label", key),
-                                      key not in THEMES)
+                             themes=[(key, self.theme_label(key), self.theme_group_title(key))
                                      for key in self.theme_keys()],
                              preview_width=self.preview_width)
         if not dlg.exec():
             return
         mode, folder, naming = dlg.image_settings()
         self.image_mode, self.image_dir, self.image_naming = mode, folder, naming
+        self.image_compress = dlg.image_compress()
         self.autosave_seconds = dlg.autosave_seconds()
         editor = dlg.editor_settings()
         self.font_size = editor["font_size"]
@@ -1890,6 +2157,7 @@ class NibmarkWindow(QMainWindow):
         self.settings.setValue(KEY_IMAGE_MODE, mode)
         self.settings.setValue(KEY_IMAGE_DIR, folder)
         self.settings.setValue(KEY_IMAGE_NAMING, naming)
+        self.settings.setValue(KEY_IMAGE_COMPRESS, self.image_compress)
         self.settings.setValue(KEY_AUTO_SAVE, self.autosave_seconds)
         self.settings.setValue(KEY_FONT_SIZE, self.font_size)
         self.settings.setValue(KEY_WORD_WRAP, self.word_wrap)
@@ -2006,6 +2274,31 @@ class NibmarkWindow(QMainWindow):
         if value < 0:
             return PREVIEW_WIDTH_DEFAULT
         return max(PREVIEW_WIDTH_MIN, min(PREVIEW_WIDTH_MAX, value))
+
+    def _load_pdf_options(self):
+        """读回上次用的 PDF 版式；任何一项坏掉都回落默认值，不让导出失败。"""
+        paper = str(self.settings.value(KEY_PDF_PAPER, "A4") or "A4")
+        if paper not in {key for key, _ in PDF_PAPERS}:
+            paper = "A4"
+        try:
+            margin = int(self.settings.value(KEY_PDF_MARGIN, 12))
+        except (TypeError, ValueError):
+            margin = 12
+        return {
+            "paper": paper,
+            "landscape": self._load_flag(KEY_PDF_LANDSCAPE, False),
+            "margin": margin if margin in (12, 20, 25) else 12,
+            "page_number": self._load_flag(KEY_PDF_PAGENUM, True),
+            "title_header": self._load_flag(KEY_PDF_HEADER, False),
+        }
+
+    def _save_pdf_options(self, options):
+        self.settings.setValue(KEY_PDF_PAPER, options["paper"])
+        self.settings.setValue(KEY_PDF_LANDSCAPE, options["landscape"])
+        self.settings.setValue(KEY_PDF_MARGIN, options["margin"])
+        self.settings.setValue(KEY_PDF_PAGENUM, options["page_number"])
+        self.settings.setValue(KEY_PDF_HEADER, options["title_header"])
+        self.settings.sync()
 
     def _scaled_font(self):
         font = QFont("Consolas")
@@ -2139,10 +2432,15 @@ class NibmarkWindow(QMainWindow):
     def reload_theme_files(self):
         """扫描内置与用户 themes/*.css、themes/highlight/*.css（不重启即可生效）。"""
         self.custom_themes = {}
+        self.custom_origin = {}
         self.highlight_css = {}
         dirs = self._theme_source_dirs()
 
         for d in dirs:
+            try:
+                bundled = d.resolve() == BUILTIN_THEME_DIR.resolve()
+            except OSError:
+                bundled = False
             for f in sorted(d.glob("*.css")):
                 try:
                     css_text = f.read_text(encoding="utf-8", errors="replace")
@@ -2152,6 +2450,8 @@ class NibmarkWindow(QMainWindow):
                 # 不抢占内置主题 key；撞名时加 custom: 前缀单独作为一项
                 key = f.stem if f.stem not in THEMES else "custom:" + f.stem
                 self.custom_themes[key] = self._make_custom_theme(f.stem, css_text)
+                # 随包自带的 CSS 与用户后加的 CSS 分开，选主题时不再混成一堆「自定义」
+                self.custom_origin[key] = "bundled" if bundled else "user"
 
         for d in dirs:
             hl_dir = d / "highlight"
@@ -2202,13 +2502,37 @@ class NibmarkWindow(QMainWindow):
     def theme_keys(self):
         return THEME_ORDER + sorted(self.custom_themes.keys())
 
+    def theme_groups(self):
+        """按来源分组：内置、随包 CSS、用户自己加的 CSS。"""
+        bundled, user = [], []
+        for key in sorted(self.custom_themes):
+            (bundled if self.custom_origin.get(key) == "bundled" else user).append(key)
+        groups = [("内置主题", list(THEME_ORDER)),
+                  ("随包样式", bundled),
+                  ("我的主题", user)]
+        return [group for group in groups if group[1]]
+
+    def theme_label(self, key):
+        theme = THEMES.get(key) or self.custom_themes.get(key, {})
+        return theme.get("label", key)
+
+    def theme_group_title(self, key):
+        if key in THEMES:
+            return "内置主题"
+        return "随包样式" if self.custom_origin.get(key) == "bundled" else "我的主题"
+
     def rebuild_theme_combo(self):
         self.theme_combo.blockSignals(True)
         self.theme_combo.clear()
-        for key in self.theme_keys():
-            label = THEMES.get(key, self.custom_themes.get(key, {})).get("label", key)
-            suffix = "" if key in THEMES else "  ·自定义"
-            self.theme_combo.addItem(label + suffix, key)
+        for i, (title, keys) in enumerate(self.theme_groups()):
+            if i:
+                self.theme_combo.insertSeparator(self.theme_combo.count())
+            self.theme_combo.addItem(f"— {title} —", None)
+            header = self.theme_combo.model().item(self.theme_combo.count() - 1)
+            if header is not None:            # 分组标题只是标签，点不到
+                header.setEnabled(False)
+            for key in keys:
+                self.theme_combo.addItem(self.theme_label(key), key)
         idx = self.theme_combo.findData(self.theme_name)
         self.theme_combo.setCurrentIndex(max(idx, 0))
         self.theme_combo.blockSignals(False)
@@ -2217,19 +2541,18 @@ class NibmarkWindow(QMainWindow):
 
     def _rebuild_theme_menu(self):
         self.theme_menu.clear()
-        group = QActionGroup(self)
-        group.setExclusive(True)
-        for key in self.theme_keys():
-            theme = THEMES.get(key) or self.custom_themes.get(key, {})
-            label = theme.get("label", key)
-            if key not in THEMES:
-                label += "  ·自定义"
-            act = QAction(("● " if key == self.theme_name else "    ") + label, self)
-            act.setCheckable(True)
-            act.setChecked(key == self.theme_name)
-            act.triggered.connect(lambda _=False, k=key: self.set_theme(k))
-            group.addAction(act)
-            self.theme_menu.addAction(act)
+        for title, keys in self.theme_groups():
+            sub = self.theme_menu.addMenu(title)
+            group = QActionGroup(self)
+            group.setExclusive(True)
+            for key in keys:
+                act = QAction(
+                    ("● " if key == self.theme_name else "    ") + self.theme_label(key), self)
+                act.setCheckable(True)
+                act.setChecked(key == self.theme_name)
+                act.triggered.connect(lambda _=False, k=key: self.set_theme(k))
+                group.addAction(act)
+                sub.addAction(act)
         self.theme_menu.addSeparator()
         self.theme_menu.addAction("刷新主题列表", self.refresh_themes)
         self.theme_menu.addAction("打开主题文件夹", self.open_theme_folder)
@@ -2309,7 +2632,7 @@ class NibmarkWindow(QMainWindow):
     # ------------------------------------------------------------ 渲染
     def on_contents_change(self, position, chars_removed, chars_added):
         """真实文本改动才标脏、才触发预览重排；纯格式刷新（高亮）直接忽略。"""
-        if not chars_removed and not chars_added:
+        if self._loading_tab or (not chars_removed and not chars_added):
             return
         self._set_dirty(True)
         self.render_timer.start()
@@ -2668,6 +2991,7 @@ class NibmarkWindow(QMainWindow):
             return
         self._dirty = flag
         self._update_title()
+        self._update_tab_label()
 
     def _refresh_save_state(self):
         """状态栏上的保存状态：脏了就点亮，点一下直接存。"""
@@ -2693,10 +3017,25 @@ class NibmarkWindow(QMainWindow):
 
     def _update_title(self):
         name = Path(self.current_file).name if self.current_file else "未命名.md"
-        self.setWindowTitle(("● " if self._dirty else "") + f"{name} - {APP_NAME}")
+        workspace = (Path(self.workspace_file).stem
+                     if getattr(self, "workspace_file", None) else "")
+        suffix = f" · {workspace}" if workspace else ""
+        self.setWindowTitle(("● " if self._dirty else "")
+                            + f"{name} - {APP_NAME}{suffix}")
         self._refresh_save_state()
         if hasattr(self, "tree_crumb"):
             self._update_tree_crumb()
+        self._update_tab_label()
+
+    def _update_tab_label(self):
+        if not hasattr(self, "doc_tabs") or self._tab_id is None:
+            return
+        index = self.doc_tabs.currentIndex()
+        if index < 0:
+            return
+        name = Path(self.current_file).name if self.current_file else "未命名.md"
+        self.doc_tabs.setTabText(index, ("● " if self._dirty else "") + name)
+        self.doc_tabs.setTabToolTip(index, self.current_file or "未命名文档")
 
     def _on_outline_row_changed(self, row):
         """键盘 / 点击改变选中行时跳转；程序内同步高亮已用 blockSignals 屏蔽。"""
@@ -3052,7 +3391,7 @@ class NibmarkWindow(QMainWindow):
     _IMG_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg")
 
     def _can_insert_mime(self, mime):
-        return mime.hasImage() or mime.hasText() or mime.hasUrls()
+        return mime.hasImage() or mime.hasText() or mime.hasUrls() or mime.hasHtml()
 
     def _can_save_image_here(self):
         """文档未保存时，只有配好了非空的自定义目录才允许直接落盘。"""
@@ -3067,11 +3406,12 @@ class NibmarkWindow(QMainWindow):
             "或在「文件 → 设置…」里改成固定的自定义图片目录。")
         return
 
-    def _insert_image(self, link):
+    def _insert_image(self, link, alt="图片"):
+        label = (alt or "图片").replace("]", r"\]").replace("\n", " ")
         if any(ch.isspace() for ch in link):
-            self.editor.textCursor().insertText(f"![图片](<{link}>)")
+            self.editor.textCursor().insertText(f"![{label}](<{link}>)")
         else:
-            self.editor.textCursor().insertText(f"![图片]({link})")
+            self.editor.textCursor().insertText(f"![{label}]({link})")
 
     def _insert_link(self, text, link):
         if any(ch.isspace() for ch in link):
@@ -3090,20 +3430,26 @@ class NibmarkWindow(QMainWindow):
             img = mime.imageData()
             if not isinstance(img, QImage):
                 return
-            buf = QByteArray()
-            dev = QBuffer(buf)
-            dev.open(QBuffer.OpenModeFlag.WriteOnly)
-            img.save(dev, "PNG")
-            dev.close()
+            if self.image_compress:
+                data, ext = optimize_image(img), ".png"
+            else:
+                buf = QByteArray()
+                dev = QBuffer(buf)
+                dev.open(QBuffer.OpenModeFlag.WriteOnly)
+                img.save(dev, "PNG")
+                dev.close()
+                data, ext = bytes(buf), ".png"
+            if not data:
+                return
             doc_for_dir = self.current_file or str(Path(self.image_dir) / "_unsaved_.md")
             try:
-                path, link = save_bytes(bytes(buf), ".png", doc_for_dir,
+                path, link = save_bytes(data, ext, doc_for_dir,
                                         self.image_mode, self.image_dir,
                                         self.image_naming)
             except Exception as e:
                 QMessageBox.warning(self, "保存失败", f"图片写入失败：{e}")
                 return
-            self._insert_image(self._adjust_link_for_unsaved(path, link))
+            self._insert_image(self._adjust_link_for_unsaved(path, link), alt="截图")
             self.statusBar().showMessage("图片已保存", 3000)
             return
 
@@ -3125,9 +3471,9 @@ class NibmarkWindow(QMainWindow):
                         self._need_doc_warning()
                         return
                     try:
-                        path, link = copy_file(src, self.current_file or src, self.image_mode,
-                                               self.image_dir, self.image_naming)
-                        self._insert_image(self._adjust_link_for_unsaved(path, link))
+                        path, link = self._store_image_file(src)
+                        self._insert_image(self._adjust_link_for_unsaved(path, link),
+                                           alt=src.stem)
                     except Exception as e:
                         self.statusBar().showMessage(f"复制失败：{e}", 4000)
                 else:
@@ -3137,8 +3483,31 @@ class NibmarkWindow(QMainWindow):
             if handled:
                 return
 
+        # 从网页复制的富文本：转成等价的 Markdown，别把链接和格式一起丢掉
+        if mime.hasHtml():
+            markdown = html_to_markdown(mime.html())
+            if markdown.strip():
+                self.editor.textCursor().insertText(markdown)
+                self.statusBar().showMessage("已按 Markdown 粘贴（保留链接与格式）", 3000)
+                return
+
         if mime.hasText():
             self.editor.textCursor().insertText(mime.text())
+
+    def _store_image_file(self, src):
+        """拖入的图片：需要压缩时重新编码写入，否则保持原样复制。"""
+        data = src.read_bytes()
+        ext = src.suffix.lower()
+        if not self.image_compress:
+            return copy_file(src, self.current_file or src, self.image_mode,
+                             self.image_dir, self.image_naming)
+        new_data, new_ext = optimize_bytes(data, ext)
+        if new_data is data:                 # 不需要压（或压不动）：走原来的复制
+            return copy_file(src, self.current_file or src, self.image_mode,
+                             self.image_dir, self.image_naming)
+        doc_for_dir = self.current_file or str(Path(self.image_dir) / "_unsaved_.md")
+        return save_bytes(new_data, new_ext, doc_for_dir, self.image_mode,
+                          self.image_dir, self.image_naming, original=src.name)
 
     # ------------------------------------------------------------ 文件
     def _confirm_discard(self):
@@ -3162,63 +3531,99 @@ class NibmarkWindow(QMainWindow):
         return self.save_file()
 
     def closeEvent(self, event):
-        if not self._confirm_discard():
-            event.ignore()
-            return
+        self._save_current_tab_state()
+        for index in range(self.doc_tabs.count()):
+            tab_id = self.doc_tabs.tabData(index)
+            state = self._tab_states.get(tab_id)
+            if state and state["dirty"]:
+                self._activate_tab(tab_id)
+                if not self._confirm_discard():
+                    event.ignore()
+                    return
         clear_draft()          # 走到这里说明内容已保存或用户确认丢弃
+        clear_draft_slots(self._draft_folder)
         self._save_session()
         self._save_view_state()
         event.accept()
 
     def _save_view_state(self):
         try:
-            self.settings.setValue(KEY_UI_GEOMETRY, self.saveGeometry())
-            self.settings.setValue(KEY_UI_SPLITTER, self.splitter.saveState())
+            self.session_store.setValue(KEY_UI_GEOMETRY, self.saveGeometry())
+            self.session_store.setValue(KEY_UI_SPLITTER, self.splitter.saveState())
             if getattr(self, "focus_mode", False):
                 # 专注模式是临时状态，别把"隐藏"写成用户的布局偏好
                 sidebar, preview = self._focus_prev or (True, True)
             else:
                 sidebar, preview = self.sidebar.isVisible(), self.preview.isVisible()
-            self.settings.setValue(KEY_UI_SIDEBAR, sidebar)
-            self.settings.setValue(KEY_UI_PREVIEW, preview)
-            self.settings.setValue(KEY_TOOLBAR, self.format_bar_visible)
+            self.session_store.setValue(KEY_UI_SIDEBAR, sidebar)
+            self.session_store.setValue(KEY_UI_PREVIEW, preview)
+            self.session_store.setValue(KEY_TOOLBAR, self.format_bar_visible)
             self.settings.setValue(KEY_THEME, self.theme_name)
-            self.settings.sync()
+            self.session_store.sync()
         except Exception:
             pass
 
     def _restore_view_state(self):
         """上次的窗口大小、分栏比例、面板显隐。取不到就用默认值。"""
         def as_bool(key, default=True):
-            raw = self.settings.value(key, default)
+            raw = self.session_store.value(key, default)
             if isinstance(raw, bool):
                 return raw
             return str(raw).strip().lower() not in ("false", "0", "no", "off", "")
 
         try:
-            geo = self.settings.value(KEY_UI_GEOMETRY)
+            geo = self.session_store.value(KEY_UI_GEOMETRY)
             if geo is not None:
                 self.restoreGeometry(geo)
-            state = self.settings.value(KEY_UI_SPLITTER)
+            state = self.session_store.value(KEY_UI_SPLITTER)
             if state is not None:
                 self.splitter.restoreState(state)
             self.sidebar.setVisible(as_bool(KEY_UI_SIDEBAR))
             self.preview.setVisible(as_bool(KEY_UI_PREVIEW))
+            toolbar = as_bool(KEY_TOOLBAR, self.format_bar_visible)
+            self.format_bar_visible = toolbar
+            self.format_bar.setVisible(toolbar)
+            act = getattr(self, "act_toolbar", None)
+            if act is not None:
+                act.blockSignals(True)
+                act.setChecked(toolbar)
+                act.blockSignals(False)
         except Exception:
             pass
 
     # ------------------------------------------------------------ 会话与草稿
     def _start_session(self):
         """恢复上次打开的文件 / 文件夹；首次运行才把示例文档当欢迎页。"""
-        session = read_session(self.settings)
-        first_run = is_first_run(self.settings)
+        session = read_session(self.session_store)
+        first_run = is_first_run(self.session_store)
         kind, target = choose_startup(session)
+        if session.workspace_file and Path(session.workspace_file).is_file():
+            self._open_workspace(session.workspace_file)
         restored = False
         if kind == "file":
             restored = self.load_path(target, quiet=True)
+        for item in session.tabs:
+            path = item.get("path") if isinstance(item, dict) else item
+            if path and Path(path).is_file():
+                if self.load_path(path, quiet=True):
+                    restored = True
+                    if isinstance(item, dict):
+                        for _tab_id, state in self._tab_states.items():
+                            if state["file"] == str(Path(path).resolve()):
+                                state["cursor"] = _to_int(item.get("cursor"))
+                                state["scroll"] = _to_int(item.get("scroll"))
+                                break
+        if session.active and Path(session.active).is_file():
+            if self.load_path(session.active, quiet=True):
+                restored = True
         if session.folder and Path(session.folder).is_dir():
             self.load_folder(session.folder, reveal=False)
-        if restored:
+        for folder in session.workspace:
+            if folder and Path(folder).is_dir():
+                self.load_folder(folder, reveal=False)
+        if session.folder and Path(session.folder).is_dir():
+            self._switch_folder_root(session.folder)
+        if restored and (not session.active or self.current_file == session.active):
             self._restore_cursor(session.cursor, session.scroll)
         elif first_run and self._restore_recent():
             pass
@@ -3226,7 +3631,9 @@ class NibmarkWindow(QMainWindow):
             self.editor.setPlainText(SAMPLE_DOC)
         else:
             self.editor.clear()
-        mark_started(self.settings)
+        if self.doc_tabs.count() == 0:
+            self._create_tab(None, self.editor.toPlainText(), False)
+        mark_started(self.session_store)
         self._save_session()
         if getattr(self, "folder_root", None) is None and not self.current_file:
             # 没有任何文件时，侧栏先落在「开始」页，而不是空大纲
@@ -3241,11 +3648,26 @@ class NibmarkWindow(QMainWindow):
 
     def _save_session(self):
         try:
-            write_session(self.settings, SessionState(
+            self._save_current_tab_state()
+            tabs = []
+            for index in range(self.doc_tabs.count()):
+                tab_id = self.doc_tabs.tabData(index)
+                state = self._tab_states.get(tab_id)
+                if state and state["file"]:
+                    tabs.append({
+                        "path": state["file"],
+                        "cursor": state["cursor"],
+                        "scroll": state["scroll"],
+                    })
+            write_session(self.session_store, SessionState(
                 file=self.current_file,
                 folder=str(self.folder_root) if self.folder_root else None,
                 cursor=self.editor.textCursor().position(),
-                scroll=self.editor.verticalScrollBar().value()))
+                scroll=self.editor.verticalScrollBar().value(),
+                tabs=tabs,
+                active=self.current_file,
+                workspace=[str(p) for p in self.folder_roots],
+                workspace_file=self.workspace_file))
         except Exception:
             pass
 
@@ -3268,23 +3690,37 @@ class NibmarkWindow(QMainWindow):
 
     def _snapshot_draft(self):
         """把未保存内容写成草稿；干净文档不动草稿，避免打断恢复提示。"""
-        if not getattr(self, "_dirty", False) or getattr(self, "_recovering", False):
+        if getattr(self, "_recovering", False):
             return
-        text = self.current_text()
-        if not text.strip():
-            return
-        try:
-            save_draft(text, self.current_file,
-                       self.editor.textCursor().position())
-        except Exception:
-            pass
+        self._save_current_tab_state()
+        for tab_id, state in self._tab_states.items():
+            slot = f"tab-{tab_id}"
+            if not state["dirty"] or not state["text"].strip():
+                clear_draft_slot(slot, self._draft_folder)
+                continue
+            try:
+                save_draft_slot(
+                    slot, state["text"], state["file"], state["cursor"],
+                    state["scroll"], self._draft_folder)
+            except Exception:
+                pass
 
     def _maybe_recover_draft(self):
         """启动时提示恢复上次未保存的内容。"""
         if getattr(self, "_skip_draft_prompt", False):
             return
-        loaded = load_draft()
+        slots = list_draft_slots(self._draft_folder)
+        loaded = None
+        slot = None
+        if slots:
+            slot = slots[0]
+            loaded = load_draft_slot(slot, self._draft_folder)
+        else:
+            loaded = load_draft()
         if not loaded:
+            if slot:
+                clear_draft_slot(slot, self._draft_folder)
+                self._maybe_recover_draft()
             return
         text, meta = loaded
         path = str(meta.get("path") or "")
@@ -3296,6 +3732,9 @@ class NibmarkWindow(QMainWindow):
                 disk_text = None
         if not should_offer_recovery(text, disk_text):
             clear_draft()
+            if slot:
+                clear_draft_slot(slot, self._draft_folder)
+                self._maybe_recover_draft()
             return
 
         name, when = draft_summary(meta)
@@ -3313,25 +3752,128 @@ class NibmarkWindow(QMainWindow):
             clicked = box.clickedButton()
             if clicked is restore_btn:
                 self._apply_draft(text, meta)
+                clear_draft()
+                if slot:
+                    clear_draft_slot(slot, self._draft_folder)
             elif clicked is discard_btn:
                 clear_draft()
+                if slot:
+                    clear_draft_slot(slot, self._draft_folder)
             # 其他情况（Esc / 直接关闭对话框）不动草稿，下次启动再问
         finally:
             self._recovering = False
+        if slot and clicked in (restore_btn, discard_btn):
+            self._maybe_recover_draft()
 
     def _apply_draft(self, text, meta):
         path = str((meta or {}).get("path") or "")
-        self.current_file = str(Path(path).resolve()) if path and Path(path).is_file() else None
+        if path and Path(path).is_file():
+            self.load_path(path, quiet=True)
+        else:
+            self._save_current_tab_state()
+            self._create_tab(None, text, True)
+            self.current_file = None
+            self._dirty = True
+            self._disk_mtime = None
+            self.editor.setPlainText(text)
+            self._set_dirty(True)
+            self._update_title()
+            self._save_current_tab_state()
+            self.render_now(force=True)
+            return
         self.editor.setPlainText(text)
         self._set_dirty(True)
         self._update_title()
         self._record_disk_state()
         self._watch_current_file()
-        self._restore_cursor(draft_cursor(meta), 0)
+        self._restore_cursor(draft_cursor(meta), draft_scroll(meta))
         if self.current_file:
             self.reveal_in_tree(self.current_file)
         self.render_now(force=True)
         self.statusBar().showMessage("已恢复未保存的内容", 3000)
+
+    # ------------------------------------------------------------ 标签页
+    def _create_tab(self, path, text, dirty=False, cursor=0, scroll=0,
+                    disk_mtime=None):
+        self._tab_seq += 1
+        tab_id = self._tab_seq
+        name = Path(path).name if path else "未命名.md"
+        index = self.doc_tabs.addTab(("● " if dirty else "") + name)
+        self.doc_tabs.setTabData(index, tab_id)
+        self.doc_tabs.setTabToolTip(index, path or "未命名文档")
+        self._tab_states[tab_id] = {
+            "file": str(Path(path).resolve()) if path else None,
+            "text": text or "",
+            "dirty": bool(dirty),
+            "cursor": int(cursor or 0),
+            "scroll": int(scroll or 0),
+            "disk_mtime": disk_mtime,
+        }
+        self.doc_tabs.setCurrentIndex(index)
+        return tab_id
+
+    def _save_current_tab_state(self):
+        if self._tab_id is None:
+            return
+        state = self._tab_states.get(self._tab_id)
+        if state is None:
+            return
+        state.update({
+            "file": self.current_file,
+            "text": self.editor.toPlainText(),
+            "dirty": bool(self._dirty),
+            "cursor": self.editor.textCursor().position(),
+            "scroll": self.editor.verticalScrollBar().value(),
+            "disk_mtime": self._disk_mtime,
+        })
+
+    def _activate_tab(self, tab_id):
+        if tab_id == self._tab_id:
+            return
+        self._save_current_tab_state()
+        state = self._tab_states.get(tab_id)
+        if state is None:
+            return
+        self._tab_switching = True
+        self._loading_tab = True
+        self._tab_id = tab_id
+        self.current_file = state["file"]
+        self._dirty = state["dirty"]
+        self._disk_mtime = state["disk_mtime"]
+        self.editor.setPlainText(state["text"])
+        self._loading_tab = False
+        self._tab_switching = False
+        self._restore_cursor(state["cursor"], state["scroll"])
+        self._update_title()
+        self._watch_current_file()
+        self.render_now(force=True)
+        self._save_session()
+
+    def _on_tab_changed(self, index):
+        if self._tab_switching or index < 0:
+            return
+        tab_id = self.doc_tabs.tabData(index)
+        self._activate_tab(tab_id)
+
+    def _close_tab(self, index):
+        self._save_current_tab_state()
+        tab_id = self.doc_tabs.tabData(index)
+        state = self._tab_states.get(tab_id)
+        if state and state["dirty"]:
+            self._activate_tab(tab_id)
+            if not self._confirm_discard():
+                return
+        self._save_current_tab_state()
+        if tab_id == self._tab_id:
+            self._tab_id = None
+        self._tab_states.pop(tab_id, None)
+        self.doc_tabs.removeTab(index)
+        if self.doc_tabs.count() == 0:
+            self._create_tab(None, "", False)
+        else:
+            next_index = min(index, self.doc_tabs.count() - 1)
+            self.doc_tabs.setCurrentIndex(next_index)
+            self._activate_tab(self.doc_tabs.tabData(next_index))
 
     def open_startup_target(self, path):
         """命令行 / 文件关联传进来的路径优先于会话恢复。"""
@@ -3360,6 +3902,14 @@ class NibmarkWindow(QMainWindow):
             raw = []
         return [str(x) for x in raw if x][:MAX_RECENT_FOLDERS]
 
+    def _load_recent_workspaces(self):
+        raw = self.settings.value(KEY_RECENT_WORKSPACES, [])
+        if isinstance(raw, str):
+            raw = [raw] if raw else []
+        elif not isinstance(raw, (list, tuple)):
+            raw = []
+        return [str(x) for x in raw if x][:MAX_RECENT_WORKSPACES]
+
     def _remember_recent(self, path):
         self.recent_files = add_recent(self.recent_files, path, MAX_RECENT)
         self.settings.setValue(KEY_RECENT_FILES, self.recent_files)
@@ -3371,6 +3921,12 @@ class NibmarkWindow(QMainWindow):
         self.settings.setValue(KEY_RECENT_FOLDERS, self.recent_folders)
         self._refresh_welcome()
 
+    def _remember_recent_workspace(self, path):
+        self.recent_workspaces = add_recent(
+            self.recent_workspaces, path, MAX_RECENT_WORKSPACES)
+        self.settings.setValue(KEY_RECENT_WORKSPACES, self.recent_workspaces)
+        self.settings.sync()
+
     def _refresh_welcome(self):
         """把最近文件 / 文件夹填进「开始」页，只显示磁盘上还在的。"""
         if not hasattr(self, "welcome"):
@@ -3381,6 +3937,9 @@ class NibmarkWindow(QMainWindow):
         self._fill_welcome_list(
             self.welcome_folders, self.welcome_folders_label,
             live_paths(getattr(self, "recent_folders", []), check_dir=True)[:5])
+        self._fill_welcome_list(
+            self.welcome_workspaces, self.welcome_workspaces_label,
+            live_paths(getattr(self, "recent_workspaces", []))[:5])
 
     def _fill_welcome_list(self, widget, label, paths):
         widget.clear()
@@ -3408,6 +3967,11 @@ class NibmarkWindow(QMainWindow):
         path = item.data(Qt.ItemDataRole.UserRole)
         if path:
             self.load_folder(path)
+
+    def _on_welcome_workspace(self, item):
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if path:
+            self._open_workspace(path)
 
     def _rebuild_recent_menu(self):
         if not hasattr(self, "recent_menu"):
@@ -3514,6 +4078,8 @@ class NibmarkWindow(QMainWindow):
         self._record_disk_state()
         self._watch_current_file()
         clear_draft()
+        if self._tab_id is not None:
+            clear_draft_slot(f"tab-{self._tab_id}", self._draft_folder)
         self.render_now()
         self.statusBar().showMessage("已同步磁盘上的外部修改", 3000)
 
@@ -3535,14 +4101,12 @@ class NibmarkWindow(QMainWindow):
         return reply == QMessageBox.StandardButton.Save
 
     def new_file(self):
-        if not self._confirm_discard():
-            return
-        clear_draft()
+        self._save_current_tab_state()
+        self._create_tab(None, "", False)
         self.current_file = None
-        self._record_disk_state()
-        self._watch_current_file()
+        self._dirty = False
+        self._disk_mtime = None
         self.editor.clear()
-        self._set_dirty(False)
         self._update_title()
         self._save_session()
         self.render_now(force=True)
@@ -3577,8 +4141,20 @@ class NibmarkWindow(QMainWindow):
         super().dropEvent(event)
 
     def load_path(self, path, quiet=False):
-        if not quiet and getattr(self, "_dirty", False) and not self._confirm_discard():
-            return False
+        target = str(Path(path).resolve())
+        for tab_id, state in self._tab_states.items():
+            if state["file"] == target:
+                self._activate_tab(tab_id)
+                return True
+        finder = getattr(QApplication.instance(), "find_window_for_file", None)
+        if finder:
+            owner = finder(target, self)
+            if owner is not None:
+                owner.show()
+                owner.raise_()
+                owner.activateWindow()
+                self.statusBar().showMessage("该文件已在另一个窗口中打开", 3000)
+                return False
         try:
             content = read_text_file(path)
         except Exception as e:
@@ -3587,15 +4163,24 @@ class NibmarkWindow(QMainWindow):
             else:
                 QMessageBox.critical(self, "打开失败", f"无法读取文件（编码或权限问题）：\n{e}")
             return False
-        self.current_file = str(Path(path).resolve())
+        self._save_current_tab_state()
+        self._create_tab(target, content, False)
+        self.current_file = target
+        self._dirty = False
+        self._disk_mtime = None
+        self._loading_tab = True
         self.editor.setPlainText(content)
+        self._loading_tab = False
         self._set_dirty(False)
         self._update_title()
         self._record_disk_state()
         self._watch_current_file()
+        self._save_current_tab_state()
         self._remember_recent(self.current_file)
         if not quiet:
             clear_draft()
+            if self._tab_id is not None:
+                clear_draft_slot(f"tab-{self._tab_id}", self._draft_folder)
             self._save_session()
         self.reveal_in_tree(self.current_file)
         self.render_now(force=True)
@@ -3622,11 +4207,23 @@ class NibmarkWindow(QMainWindow):
             return
         self.load_folder(folder)
 
+    def new_window(self):
+        factory = getattr(QApplication.instance(), "new_window", None)
+        if factory:
+            factory()
+            return
+        window = NibmarkWindow(restore_session=False)
+        window.show()
+
     def load_folder(self, folder, reveal=True):
         root = Path(folder)
         if not root.is_dir():
             return
         self.folder_root = root
+        if root not in self.folder_roots:
+            self.folder_roots.append(root)
+        self._rebuild_workspace_menu()
+        self._refresh_workspace_tree()
         self._remember_recent_folder(root)
         self.fs_model.setRootPath(str(root))
         self.file_tree.setRootIndex(
@@ -3645,9 +4242,112 @@ class NibmarkWindow(QMainWindow):
             self.show_side_page(self.side_stack.currentIndex())
         self._refresh_view_actions()
         self._save_session()
+        self._refresh_workspace_tree()
         if hasattr(self, "search_panel"):
             self.search_panel.on_folder_changed()
         self.statusBar().showMessage(f"已打开文件夹 {root.name}", 2500)
+
+    def _switch_folder_root(self, folder):
+        root = Path(folder)
+        if not root.is_dir():
+            return
+        self.folder_root = root
+        self.fs_model.setRootPath(str(root))
+        self.file_tree.setRootIndex(
+            self.tree_proxy.mapFromSource(self.fs_model.index(str(root))))
+        self._refresh_file_page_state()
+        self._rebuild_workspace_menu()
+        if hasattr(self, "search_panel"):
+            self.search_panel.on_folder_changed()
+        self._save_session()
+
+    def _rebuild_workspace_menu(self):
+        menu = getattr(self, "workspace_menu", None)
+        if menu is None:
+            return
+        menu.clear()
+        menu.addAction("打开工作区…", self.open_workspace_file)
+        menu.addAction("保存工作区…", self.save_workspace_file)
+        menu.addSeparator()
+        if not self.folder_roots:
+            empty = menu.addAction("（暂无工作区目录）")
+            empty.setEnabled(False)
+            return
+        for root in self.folder_roots:
+            act = menu.addAction(root.name)
+            act.setCheckable(True)
+            act.setChecked(root == getattr(self, "folder_root", None))
+            act.triggered.connect(
+                lambda _=False, path=str(root): self._switch_folder_root(path))
+        menu.addSeparator()
+        recent_menu = menu.addMenu("最近工作区")
+        live = live_paths(self.recent_workspaces)
+        if not live:
+            empty = recent_menu.addAction("（暂无记录）")
+            empty.setEnabled(False)
+        else:
+            for path in live:
+                act = recent_menu.addAction(Path(path).name)
+                act.setToolTip(path)
+                act.triggered.connect(
+                    lambda _=False, p=path: self._open_workspace(p))
+
+    def save_workspace_file(self):
+        if not self.folder_roots:
+            QMessageBox.information(self, "没有工作区目录",
+                                    "请先打开至少一个文件夹，再保存工作区。")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存工作区", "workspace.nibmark-workspace.json",
+            "Nibmark 工作区 (*.nibmark-workspace.json)")
+        if not path:
+            return
+        if not path.lower().endswith(".nibmark-workspace.json"):
+            path += ".nibmark-workspace.json"
+        try:
+            save_workspace(path, self.folder_roots, self.folder_root)
+        except Exception as e:
+            QMessageBox.critical(self, "保存工作区失败", str(e))
+            return
+        self.workspace_file = str(Path(path).resolve())
+        self._remember_recent_workspace(path)
+        self._update_title()
+        self.statusBar().showMessage(f"已保存工作区：{Path(path).name}", 3000)
+
+    def open_workspace_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "打开工作区", "", "Nibmark 工作区 (*.nibmark-workspace.json)")
+        if not path:
+            return
+        self._open_workspace(path)
+
+    def _open_workspace(self, path):
+        try:
+            roots, active = load_workspace(path)
+        except Exception as e:
+            QMessageBox.critical(self, "打开工作区失败", str(e))
+            return
+        valid_roots = [root for root in roots if Path(root).is_dir()]
+        if not valid_roots:
+            QMessageBox.warning(self, "工作区为空",
+                                "工作区中的根目录都不存在或已移动。")
+            return
+        self.workspace_file = str(Path(path).resolve())
+        self.folder_roots = []
+        self.folder_root = None
+        for root in valid_roots:
+            self.load_folder(root, reveal=False)
+        if active and Path(active).is_dir():
+            self._switch_folder_root(active)
+        else:
+            self._switch_folder_root(valid_roots[0])
+        self.sidebar.setVisible(True)
+        self.show_side_page(0)
+        self._refresh_workspace_tree()
+        self._remember_recent_workspace(path)
+        self._update_title()
+        self.statusBar().showMessage(
+            f"已打开工作区：{Path(path).name}", 3000)
 
     def _tree_path(self, index):
         """树里的索引来自筛选代理，取路径要先换回源模型。"""
@@ -3721,6 +4421,54 @@ class NibmarkWindow(QMainWindow):
             self.rename_tree_target(target)
         elif chosen is act_delete:
             self.delete_tree_target(target)
+        elif chosen is act_reveal:
+            self.reveal_in_explorer(target)
+        elif chosen is act_copy:
+            QApplication.clipboard().setText(str(target))
+
+    def show_workspace_menu(self, pos):
+        """工作区树右键菜单：对任意根目录下的文件/目录执行同一套操作。"""
+        item = self.workspace_tree.itemAt(pos)
+        if item is None:
+            return
+        target_text = item.data(0, Qt.ItemDataRole.UserRole)
+        if not target_text:
+            return
+        target = Path(target_text)
+        top = item
+        while top.parent() is not None:
+            top = top.parent()
+        root_text = top.data(0, Qt.ItemDataRole.UserRole)
+        root = Path(root_text) if root_text else None
+        if root is None:
+            return
+        menu = QMenu(self)
+        act_new_file = menu.addAction("新建文件…")
+        act_new_folder = menu.addAction("新建文件夹…")
+        menu.addSeparator()
+        act_rename = menu.addAction("重命名…")
+        act_delete = menu.addAction("移到回收站")
+        act_reveal = menu.addAction("在资源管理器中显示")
+        act_copy = menu.addAction("复制路径")
+        chosen = menu.exec(self.workspace_tree.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is act_new_file or chosen is act_new_folder:
+            parent = resolve_new_folder_parent(root, target)
+            if parent is None:
+                parent = root
+            if chosen is act_new_file:
+                self.new_file_in(parent)
+            else:
+                self.new_folder(parent)
+            self._refresh_workspace_tree()
+        elif chosen is act_rename:
+            self.rename_tree_target(target)
+            self._refresh_workspace_tree()
+        elif chosen is act_delete:
+            if self.delete_tree_target(target):
+                self._remove_deleted_tabs(target)
+                self._refresh_workspace_tree()
         elif chosen is act_reveal:
             self.reveal_in_explorer(target)
         elif chosen is act_copy:
@@ -3809,6 +4557,15 @@ class NibmarkWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return False
+        dirty_tabs = []
+        for tab_id, state in self._tab_states.items():
+            path = state.get("file")
+            if path and path_is_within(path, str(target)) and state.get("dirty"):
+                dirty_tabs.append(tab_id)
+        for tab_id in dirty_tabs:
+            self._activate_tab(tab_id)
+            if not self._confirm_discard():
+                return False
         # 当前打开的文档被删除：先放弃未保存状态，避免之后误写回磁盘
         cur = self.current_file
         if cur and path_is_within(cur, str(target)):
@@ -3853,9 +4610,52 @@ class NibmarkWindow(QMainWindow):
             self._update_title()
             self._record_disk_state()
             self._watch_current_file()
+        for state in self._tab_states.values():
+            path = state.get("file")
+            if path and path_is_within(path, old):
+                state["file"] = replace_path_prefix([path], old, new)[0]
+        new_roots = []
+        for root in getattr(self, "folder_roots", []):
+            if path_is_within(str(root), old):
+                new_roots.append(Path(replace_path_prefix(
+                    [str(root)], old, new)[0]))
+            else:
+                new_roots.append(root)
+        self.folder_roots = new_roots
+        if self.folder_root and path_is_within(str(self.folder_root), old):
+            active = replace_path_prefix([str(self.folder_root)], old, new)[0]
+            self._switch_folder_root(active)
         self.recent_files = replace_path_prefix(self.recent_files, old, new)
         self.settings.setValue(KEY_RECENT_FILES, self.recent_files)
         self._rebuild_recent_menu()
+        self._refresh_workspace_tree()
+        self._save_session()
+
+    def _remove_deleted_tabs(self, target):
+        """删除文件/目录后移除所有指向该路径的标签页，避免残留死路径。"""
+        target_text = str(target)
+        remove_ids = []
+        for tab_id, state in self._tab_states.items():
+            path = state.get("file")
+            if path and path_is_within(path, target_text):
+                remove_ids.append(tab_id)
+        for tab_id in remove_ids:
+            index = -1
+            for i in range(self.doc_tabs.count()):
+                if self.doc_tabs.tabData(i) == tab_id:
+                    index = i
+                    break
+            if index >= 0:
+                self.doc_tabs.removeTab(index)
+            self._tab_states.pop(tab_id, None)
+            if tab_id == self._tab_id:
+                self._tab_id = None
+        if self.doc_tabs.count() == 0:
+            self._create_tab(None, "", False)
+        elif self._tab_id is None:
+            next_index = max(0, min(0, self.doc_tabs.count() - 1))
+            self.doc_tabs.setCurrentIndex(next_index)
+            self._activate_tab(self.doc_tabs.tabData(next_index))
 
     def new_folder(self, parent=None):
         """在文件树当前选中位置下新建文件夹，名称非法或重名时原地重试。"""
@@ -3938,6 +4738,8 @@ class NibmarkWindow(QMainWindow):
         self._record_disk_state()
         self._watch_current_file()   # os.replace 会替换文件本体，重新挂上监听
         clear_draft()
+        if self._tab_id is not None:
+            clear_draft_slot(f"tab-{self._tab_id}", self._draft_folder)
         self._save_session()
         self.statusBar().showMessage(f"已保存 {Path(self.current_file).name}", 2500)
         self.render_now()          # 内容已是最新时预览自动跳过，不再整页重载
@@ -3954,6 +4756,25 @@ class NibmarkWindow(QMainWindow):
         if not path.lower().endswith((".md", ".markdown")):
             path += ".md"
         target = str(Path(path).resolve())
+        if not (self.current_file and target == self.current_file):
+            for tab_id, state in self._tab_states.items():
+                if tab_id != self._tab_id and state.get("file") == target:
+                    QMessageBox.information(
+                        self, "文件已在当前窗口打开",
+                        "目标路径已在另一个标签页中打开，请先关闭该标签页或选择其他路径。")
+                    return False
+            finder = getattr(QApplication.instance(),
+                             "find_window_for_file", None)
+            if finder:
+                owner = finder(target, self)
+                if owner is not None:
+                    owner.show()
+                    owner.raise_()
+                    owner.activateWindow()
+                    QMessageBox.information(
+                        self, "文件已在其他窗口打开",
+                        "目标路径已在另一个窗口中打开，请先切换到该窗口。")
+                    return False
         # 另存为到当前文件本身时，等同保存，同样要过外部修改的 mtime 二次确认
         if self.current_file and target == self.current_file:
             if not self._confirm_overwrite_external(target):
@@ -3970,6 +4791,8 @@ class NibmarkWindow(QMainWindow):
         self._watch_current_file()
         self._remember_recent(self.current_file)
         clear_draft()
+        if self._tab_id is not None:
+            clear_draft_slot(f"tab-{self._tab_id}", self._draft_folder)
         self._save_session()
         self.reveal_in_tree(self.current_file)
         self.statusBar().showMessage(f"已保存 {Path(path).name}", 2500)
@@ -4002,21 +4825,66 @@ class NibmarkWindow(QMainWindow):
         return box.clickedButton() is yes
 
     def export_pdf(self):
-        path, _ = QFileDialog.getSaveFileName(self, "导出 PDF", "output.pdf", "PDF (*.pdf)")
+        if self._pending_pdf:               # 上一次导出还没收尾
+            self.statusBar().showMessage("上一个 PDF 还在生成，请稍候", 2500)
+            return
+        if not self._confirm_missing_images():
+            return
+        dlg = PdfExportDialog(self, **self.pdf_options)
+        if not dlg.exec():
+            return
+        options = dlg.options()
+        if dlg.should_remember():
+            self.pdf_options = options
+            self._save_pdf_options(options)
+
+        suggested = "output.pdf"
+        if self.current_file:
+            suggested = str(Path(self.current_file).with_suffix(".pdf"))
+        path, _ = QFileDialog.getSaveFileName(self, "导出 PDF", suggested, "PDF (*.pdf)")
         if not path:
             return
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
-        if not self._confirm_missing_images():
-            return
         # 页面是异步渲染的：先记下目标，等预览与 Mermaid / 字体真正就绪再打印
         self._pending_pdf = path
+        self._pdf_options = options
         self._pdf_pages = 0
         self._pdf_token += 1
         self._pdf_deadline = time.monotonic() + 15.0
         self._pdf_timer.stop()
+        self._show_pdf_progress("正在准备版面…")
         self.statusBar().showMessage("正在生成 PDF …", 0)
         self.render_now(force=True)
+
+    def _show_pdf_progress(self, text):
+        dlg = QProgressDialog(text, "取消", 0, 0, self)
+        dlg.setWindowTitle("导出 PDF")
+        dlg.setWindowModality(Qt.WindowModality.NonModal)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.setMinimumWidth(320)
+        dlg.canceled.connect(self.cancel_export_pdf)
+        dlg.show()
+        self._pdf_progress = dlg
+
+    def _close_pdf_progress(self):
+        dlg, self._pdf_progress = self._pdf_progress, None
+        if dlg is not None:
+            dlg.close()
+            dlg.deleteLater()
+
+    def cancel_export_pdf(self):
+        """取消导出：停掉轮询、清掉目标，已经打出来的文件不动。"""
+        if not self._pending_pdf:
+            return
+        self._pending_pdf = None
+        self._pdf_options = None
+        self._pdf_token += 1
+        self._pdf_timer.stop()
+        self._close_pdf_progress()
+        self.statusBar().showMessage("已取消导出 PDF", 3000)
 
     def _poll_pdf_ready(self):
         if not self._pending_pdf:
@@ -4035,7 +4903,7 @@ class NibmarkWindow(QMainWindow):
         if ready or time.monotonic() > self._pdf_deadline:
             self._pdf_timer.stop()
             if ready:
-                # 顺手量一下正文高度，换算成 A4 页数写进状态栏
+                # 顺手量一下正文高度，换算成页数写进提示
                 token = self._pdf_token
                 self.preview.page().runJavaScript(
                     "window.__nibPageEstimate ? window.__nibPageEstimate() : 0",
@@ -4057,30 +4925,56 @@ class NibmarkWindow(QMainWindow):
         if self._pdf_pages:
             self.statusBar().showMessage(
                 f"正在生成 PDF（约 {self._pdf_pages} 页）…", 0)
+            if self._pdf_progress is not None:
+                self._pdf_progress.setLabelText(
+                    f"正在生成 PDF（约 {self._pdf_pages} 页）…")
         self._print_pdf()
 
     def _print_pdf(self):
         self._pdf_timer.stop()
         target, self._pending_pdf = self._pending_pdf, None
+        options, self._pdf_options = self._pdf_options, None
         if not target:
             return
-        layout = QPageLayout(
-            QPageSize(QPageSize.PageSizeId.A4),
-            QPageLayout.Orientation.Portrait,
-            QMarginsF(12, 12, 12, 12),
-            QPageLayout.Unit.Millimeter,
-        )
+        if options is None:
+            options = self.pdf_options
+        layout = build_layout(options.get("paper", "A4"),
+                              options.get("landscape", False),
+                              options.get("margin", 12))
+        if self._pdf_progress is not None:
+            self._pdf_progress.setLabelText("正在写入 PDF…")
         self.preview.page().printToPdf(target, layout)
+        self._pdf_pending_after = (target, options)
 
     def _on_pdf_written(self, path, ok):
-        if ok:
-            pages = page_count(path) or self._pdf_pages
-            suffix = f" · 共 {pages} 页" if pages else ""
-            self.statusBar().showMessage(
-                f"已导出 PDF：{Path(path).name}{suffix}", 4000)
-        else:
+        self._close_pdf_progress()
+        if not ok:
             self.statusBar().clearMessage()
             QMessageBox.warning(self, "导出失败", f"PDF 写入失败：{path}")
+            return
+        options = {}
+        pending = getattr(self, "_pdf_pending_after", None)
+        if pending and pending[0] == path:
+            options = pending[1]
+        self._pdf_pending_after = None
+        stamped = False
+        if options.get("page_number") or options.get("title_header"):
+            title = ""
+            if options.get("title_header"):
+                title = Path(self.current_file).stem if self.current_file else "未命名文档"
+            result = stamp_pdf(path, title=title) if options.get("page_number") else {}
+            stamped = bool(result.get("ok"))
+            if not result.get("ok") and result.get("reason") == "no_pypdf":
+                self.statusBar().showMessage(
+                    "未装 pypdf，PDF 已导出但没有页码（pip install pypdf 后重试）", 6000)
+        pages = page_count(path) or self._pdf_pages
+        parts = []
+        if pages:
+            parts.append(f"共 {pages} 页")
+        if stamped:
+            parts.append("已加页码")
+        suffix = (" · " + " · ".join(parts)) if parts else ""
+        self.statusBar().showMessage(f"已导出 PDF：{Path(path).name}{suffix}", 5000)
 
     def export_html(self):
         body, _ = render_markdown(self.current_text())
@@ -4093,6 +4987,8 @@ class NibmarkWindow(QMainWindow):
             return
         theme = self.current_theme()
         extra = self.highlight_css_for(self.theme_name)
+        body, inlined, skipped = inline_local_images(
+            body, self._image_base_dir())
         try:
             doc = standalone_page_html(body, theme, extra)
         except OSError:
@@ -4104,7 +5000,10 @@ class NibmarkWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "导出失败", str(e))
             return
-        self.statusBar().showMessage("已导出 HTML", 2500)
+        detail = f"已导出 HTML · {inlined} 张本地图片已内联"
+        if skipped:
+            detail += f" · {skipped} 张未内联（远程 / data / 缺失 / 超 20 MB）"
+        self.statusBar().showMessage(detail, 4000)
 
     def export_word(self):
         path, _ = QFileDialog.getSaveFileName(

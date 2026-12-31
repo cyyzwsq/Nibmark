@@ -36,13 +36,16 @@ CloseApplications=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
+; 许可页：BSD-3-Clause + 第三方组件声明，二进制分发才算"随附"
+LicenseFile=LICENSE
+InfoBeforeFile=THIRD_PARTY_NOTICES.md
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel1=欢迎安装 [name]
-WelcomeLabel2=这会把 [name] {#AppVer} 安装到你的电脑。%n%n本地 Markdown 编辑器：实时预览、大纲、7 套主题、代码高亮、公式与流程图，全部离线可用。%n%n继续请点「下一步」。
+WelcomeLabel2=这会把 [name] {#AppVer} 安装到你的电脑。%n%n本地 Markdown 编辑器：实时预览、大纲、主题、代码高亮、公式与流程图，全部离线可用。%n%n继续请点「下一步」。
 WizardSelectDir=选择安装位置
 SelectDirDesc=[name] 将被安装到下面的文件夹。
 SelectDirLabel3=安装程序会把 [name] 装到下面的文件夹，点「浏览」可以换一个位置。

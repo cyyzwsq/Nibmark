@@ -70,6 +70,14 @@ KEY_TARGET_WORDS = "editor/target_words"  # 写作目标字数：0 表示不设�
 KEY_TOOLBAR = "ui/toolbar"              # 格式工具条显隐
 KEY_ZOOM = "ui/zoom"                    # 视图缩放（0.7 ~ 2.0）
 KEY_PREVIEW_WIDTH = "ui/preview_width"  # 预览正文最大宽度（px）：0 表示铺满
+KEY_IMAGE_COMPRESS = "images/compress"  # 粘贴大图自动压缩（长边上限 1920 px）
+
+# ---- PDF 导出偏好 ----
+KEY_PDF_PAPER = "export/pdf_paper"          # A4 | A5 | B5 | Letter
+KEY_PDF_LANDSCAPE = "export/pdf_landscape"  # 横向
+KEY_PDF_MARGIN = "export/pdf_margin"        # 页边距（mm）
+KEY_PDF_PAGENUM = "export/pdf_pagenum"      # 页脚页码
+KEY_PDF_HEADER = "export/pdf_header"        # 页眉文档标题
 
 DEFAULT_FONT_SIZE = 11
 FONT_SIZE_MIN = 9

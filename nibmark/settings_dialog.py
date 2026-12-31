@@ -50,7 +50,8 @@ class SettingsDialog(QDialog):
                  naming=NAMING_UUID, autosave=30,
                  font_size=DEFAULT_FONT_SIZE, word_wrap=True, syntax_highlight=True,
                  line_numbers=True, target_words=0,
-                 theme="default", themes=(), preview_width=PREVIEW_WIDTH_DEFAULT):
+                 theme="default", themes=(), preview_width=PREVIEW_WIDTH_DEFAULT,
+                 image_compress=True):
         super().__init__(parent)
         self.setWindowTitle("设置")
         self.setMinimumWidth(560)
@@ -68,7 +69,8 @@ class SettingsDialog(QDialog):
                                    line_numbers, target_words),
             "编辑器")
         self.tabs.addTab(
-            self._build_image_tab(mode, folder, naming, autosave), "图片与保存")
+            self._build_image_tab(mode, folder, naming, autosave, image_compress),
+            "图片与保存")
         root.addWidget(self.tabs, 1)
 
         box = QDialogButtonBox()
@@ -98,9 +100,19 @@ class SettingsDialog(QDialog):
         self.theme_combo = QComboBox()
         self.theme_combo.setMinimumWidth(240)
         self.theme_combo.setMaximumWidth(380)
-        entries = list(themes) or [("default", "默认", False)]
-        for key, label, custom in entries:
-            self.theme_combo.addItem(label + ("  ·自定义" if custom else ""), key)
+        entries = list(themes) or [("default", "默认", "内置主题")]
+        last_group = None
+        for key, label, group in entries:
+            group = group or "内置主题"
+            if last_group is not None and group != last_group:
+                self.theme_combo.insertSeparator(self.theme_combo.count())
+            if group != last_group:
+                self.theme_combo.addItem(f"— {group} —", None)
+                header = self.theme_combo.model().item(self.theme_combo.count() - 1)
+                if header is not None:
+                    header.setEnabled(False)
+                last_group = group
+            self.theme_combo.addItem(label, key)
             self.theme_combo.setItemData(self.theme_combo.count() - 1,
                                          f"主题标识：{key}",
                                          Qt.ItemDataRole.ToolTipRole)
@@ -109,8 +121,9 @@ class SettingsDialog(QDialog):
         theme_row.addWidget(self.theme_combo)
         theme_row.addStretch(1)
         layout.addLayout(theme_row)
-        layout.addWidget(self._tip("与菜单栏右上角的主题下拉同步；"
-                                   "自定义主题会标「自定义」，可先「刷新主题列表」再打开设置。"))
+        layout.addWidget(self._tip("与菜单栏右上角的主题下拉同步。"
+                                   "「内置」是程序自带配色，「随包」是随安装包分发的 CSS，"
+                                   "「我的主题」是你自己放进主题目录的文件。"))
 
         width_row = QHBoxLayout()
         width_row.setContentsMargins(0, 8, 0, 0)
@@ -221,7 +234,7 @@ class SettingsDialog(QDialog):
         return page
 
     # ---------------------------------------------------------------- 图片页
-    def _build_image_tab(self, mode, folder, naming, autosave):
+    def _build_image_tab(self, mode, folder, naming, autosave, compress=True):
         page = QWidget()
         root = QVBoxLayout(page)
         root.setContentsMargins(14, 14, 14, 12)
@@ -279,6 +292,12 @@ class SettingsDialog(QDialog):
         self.note.setObjectName("hintLabel")
         self.note.setWordWrap(True)
         root.addWidget(self.note)
+
+        self.compress_check = QCheckBox("粘贴 / 拖入大图时自动压缩（长边上限 1920 px）")
+        self.compress_check.setChecked(bool(compress))
+        root.addWidget(self.compress_check)
+        root.addWidget(self._tip("只压位图（PNG / JPEG / WebP / BMP），长边超过 1920 px "
+                                 "才等比缩小；GIF 动图与 SVG 不处理。"))
 
         root.addWidget(self._tip("自动保存：定时把已命名的文档静默写回磁盘，"
                                  "不会弹出保存对话框。"))
@@ -345,6 +364,7 @@ class SettingsDialog(QDialog):
         self._radios[MODE_DOC_ASSETS].setChecked(True)
         self.folder_edit.clear()
         self.naming_combo.setCurrentIndex(0)
+        self.compress_check.setChecked(True)
         self.autosave_check.setChecked(True)
         self.autosave_spin.setValue(30)
         self.font_spin.setValue(DEFAULT_FONT_SIZE)
@@ -366,6 +386,9 @@ class SettingsDialog(QDialog):
             folder = os.path.expandvars(self.folder_edit.text().strip())
         naming = self.naming_combo.currentData() or NAMING_UUID
         return mode, folder, naming
+
+    def image_compress(self):
+        return self.compress_check.isChecked()
 
     def editor_settings(self):
         return {
