@@ -68,7 +68,7 @@ class ThemeGroupingTests(unittest.TestCase):
             custom_origin=dict(custom),
         )
         stub.theme_groups = types.MethodType(NibmarkWindow.theme_groups, stub)
-        stub.theme_label = types.MethodType(NibmarkWindow.theme_label, stub)
+        stub._theme_label = types.MethodType(NibmarkWindow._theme_label, stub)
         stub.theme_group_title = types.MethodType(NibmarkWindow.theme_group_title, stub)
         return stub
 
@@ -93,7 +93,7 @@ class ThemeGroupingTests(unittest.TestCase):
 
     def test_builtin_theme_not_listed_as_custom(self):
         stub = self._stub({})
-        self.assertEqual(stub.theme_label(next(iter(THEMES))),
+        self.assertEqual(stub._theme_label(next(iter(THEMES))),
                          THEMES[next(iter(THEMES))]["label"])
 
 

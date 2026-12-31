@@ -146,7 +146,7 @@ from .locate import SourceIndex, match_task, task_lines
 from .pdf_dialog import PAPERS as PDF_PAPERS
 from .pdf_dialog import PdfExportDialog, build_layout
 from .pdfinfo import page_count
-from .pdfstamp import stamp_pdf
+from .pdfstamp import FOOTER_TEMPLATE, stamp_pdf
 from .recovery import (
     clear_draft,
     clear_draft_slot,
@@ -2137,7 +2137,8 @@ class NibmarkWindow(QMainWindow):
                              line_numbers=self.line_numbers,
                              target_words=self.target_words,
                              theme=self.theme_name,
-                             themes=[(key, self.theme_label(key), self.theme_group_title(key))
+                             themes=[(key, self._theme_label(key),
+                                      self.theme_group_title(key))
                                      for key in self.theme_keys()],
                              preview_width=self.preview_width)
         if not dlg.exec():
@@ -2512,7 +2513,7 @@ class NibmarkWindow(QMainWindow):
                   ("我的主题", user)]
         return [group for group in groups if group[1]]
 
-    def theme_label(self, key):
+    def _theme_label(self, key):
         theme = THEMES.get(key) or self.custom_themes.get(key, {})
         return theme.get("label", key)
 
@@ -2532,7 +2533,7 @@ class NibmarkWindow(QMainWindow):
             if header is not None:            # 分组标题只是标签，点不到
                 header.setEnabled(False)
             for key in keys:
-                self.theme_combo.addItem(self.theme_label(key), key)
+                self.theme_combo.addItem(self._theme_label(key), key)
         idx = self.theme_combo.findData(self.theme_name)
         self.theme_combo.setCurrentIndex(max(idx, 0))
         self.theme_combo.blockSignals(False)
@@ -2547,7 +2548,7 @@ class NibmarkWindow(QMainWindow):
             group.setExclusive(True)
             for key in keys:
                 act = QAction(
-                    ("● " if key == self.theme_name else "    ") + self.theme_label(key), self)
+                    ("● " if key == self.theme_name else "    ") + self._theme_label(key), self)
                 act.setCheckable(True)
                 act.setChecked(key == self.theme_name)
                 act.triggered.connect(lambda _=False, k=key: self.set_theme(k))
@@ -3289,10 +3290,6 @@ class NibmarkWindow(QMainWindow):
 
     def find_next(self): self._find(False)
     def find_prev(self): self._find(True)
-
-    def _replacement_for(self, rx, matched_text, repl):
-        """正则模式下展开 \\1 分组引用，普通模式下原样返回。"""
-        return replacement_for(rx, matched_text, repl, self._using_regex())
 
     def replace_one(self):
         if not self.find_edit.text():
@@ -4957,12 +4954,15 @@ class NibmarkWindow(QMainWindow):
         if pending and pending[0] == path:
             options = pending[1]
         self._pdf_pending_after = None
+        want_footer = bool(options.get("page_number"))
+        want_header = bool(options.get("title_header"))
         stamped = False
-        if options.get("page_number") or options.get("title_header"):
+        if want_footer or want_header:
             title = ""
-            if options.get("title_header"):
+            if want_header:
                 title = Path(self.current_file).stem if self.current_file else "未命名文档"
-            result = stamp_pdf(path, title=title) if options.get("page_number") else {}
+            result = stamp_pdf(path, title=title,
+                               template=FOOTER_TEMPLATE if want_footer else "")
             stamped = bool(result.get("ok"))
             if not result.get("ok") and result.get("reason") == "no_pypdf":
                 self.statusBar().showMessage(
@@ -4972,7 +4972,7 @@ class NibmarkWindow(QMainWindow):
         if pages:
             parts.append(f"共 {pages} 页")
         if stamped:
-            parts.append("已加页码")
+            parts.append("已加页码" if want_footer else "已加页眉")
         suffix = (" · " + " · ".join(parts)) if parts else ""
         self.statusBar().showMessage(f"已导出 PDF：{Path(path).name}{suffix}", 5000)
 
