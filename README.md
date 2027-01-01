@@ -1,8 +1,8 @@
-# Nibmark —— 本地桌面版 Markdown 编辑器
+﻿# Nibmark —— 本地桌面版 Markdown 编辑器
 
 > **Nibmark** = nib（笔尖）+ mark（标记）。笔尖在纸上留下一道标记，就是写 Markdown 这件事本身。中文可叫「笔锋」。
 >
-> 当前版本 **1.3.0**（更新内容见 [CHANGELOG.md](CHANGELOG.md)）。
+> 当前版本 **1.4.0**（更新内容见 [CHANGELOG.md](CHANGELOG.md)）。
 >
 > 本项目以 **GPLv3** 开源发布，源码在 [GitHub](https://github.com/cyyzwsq/Nibmark) / [Gitee](https://gitee.com/cyyzwsq/nibmark)。
 
@@ -454,6 +454,7 @@ Nibmark/
 ├─ run.bat                     双击运行（源码方式启动）
 ├─ build-exe.bat               一键打包 exe（转调 tools/build.py）
 ├─ setup.bat                   打包并出安装包（转调 tools/build.py）
+├─ RELEASING.md                发版流程（版本号 / 出包 / 校验 / tag / Release）
 ├─ libs/                       离线资源：katex + fonts + mermaid
 ├─ themes/                     ← 自定义主题放这里
 │  ├─ your-theme.css
@@ -579,7 +580,7 @@ python tools\build.py --no-sw-opengl  rem 连 opengl32sw.dll 一起删，再省�
 
 ### 做成安装包（Setup.exe）
 
-已编好的安装包：`installer/Nibmark-Setup-1.3.0.exe`（95.3 MB，334.5 MB 运行时用 LZMA2 压下来）；`1.2.0`、`1.1.0`、`1.0.0` 的同名文件也留在 `installer/` 里对比用。重打一次就是 `python tools\build.py`，版本号**只认 `nibmark/config.py` 的 `__version__`**：构建脚本用它在 `build/version_info.txt` 里生成 Windows 版本资源（文件属性里能看到「文件版本 1.2.0」），`setup.iss` 里的 `AppVer` 仍需手工与之一致（安装包名与「应用和功能」里的版本取自这里）。
+已编好的安装包：`installer/Nibmark-Setup-1.4.0.exe`（95.3 MB，334.5 MB 运行时用 LZMA2 压下来）；`1.3.0`、`1.2.0`、`1.1.0`、`1.0.0` 的同名文件也留在 `installer/` 里对比用。重打一次就是 `python tools\build.py`，版本号**只认 `nibmark/config.py` 的 `__version__`**：构建脚本用它在 `build/version_info.txt` 里生成 Windows 版本资源（文件属性里能看到「文件版本 1.4.0」），`setup.iss` 里的 `AppVer` 仍需手工与之一致（安装包名与「应用和功能」里的版本取自这里），不一致时构建会直接停下。完整的发版清单见 [RELEASING.md](RELEASING.md)。
 
 脚本会先核对两处版本号是否一致，不一致直接停下——上一版就是因为改了 `config.py` 忘了改 `AppVer`，装出来的包叫旧名字、程序里显示新版本。
 

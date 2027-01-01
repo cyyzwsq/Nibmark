@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Nibmark"
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 # 许可与源码地址：GPLv3 要求分发二进制时同时提供源码，这一份地址两边（关于框、
 # 安装包、README）都用同一处，改仓库时只改这里。

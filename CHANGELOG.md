@@ -2,6 +2,21 @@
 
 版本号与 `nibmark/config.py` 的 `__version__`、`setup.iss` 的 `AppVer` 保持一致。
 
+## 1.4.0 — 2027-01-01
+
+一次「不改用法、只改内里」的重构版。功能行为与 1.3.0 一致，改动集中在代码结构和两处界面细节。
+
+### 变更
+
+- **查找栏选项换成按钮**：区分大小写 / 全词 / 正则 从三个复选框改成 `Aa` / `全词` / `正则` 的可切换小按钮，与侧栏「文件夹搜索」完全一致（顺序、文案、tooltip 都对齐）；两个输入框都加了清除按钮。在「当前文档查找」和「整个文件夹搜索」之间切换时不用再重新找按钮。
+
+### 工程
+
+- **`window.py` 拆分**：5423 行 → 1434 行（减少 74%），按职责拆成 14 个模块：`editor` / `findtools` / `findbar` / `find_ops` / `menus` / `formats` / `exporters` / `preview_page` / `preview_ops` / `search_panel` / `theme_ops` / `outline_ops` / `session_ops` / `fileops` / `recent_ops` / `paste_ops` / `prefs_ops` / `view_ops` / `status_ops`。窗口类只保留三栏骨架、对话框入口与模块间协调，模块分工清单写在 `window.py` 的文档字符串里，防止以后又堆回去。
+- **测试**：新增 `tests/test_findbar.py`（9 例，锁查找栏的信号连接、正则模式下禁用全词、清空计数、控件类型与 tooltip），全量 486 例通过。
+- **新增 `RELEASING.md`**：把「改版本号 → 出包 → 冒烟 → 算 SHA256 → 打 tag → 发 Release」写成可执行的清单，含 GPLv3 分发义务的固定话术。
+- **重写 `CODE_REVIEW.md`**：原文档按 `window.py:123` 这样的行号定位，拆分后全部失效；统一改写成「模块.函数」，并标注为 1.0.0 的历史存档，不再随重构腐烂。
+
 ## 1.3.0 — 2027-01-01
 
 整包改为 **GPLv3 开源**，同时把打包体积压下来一档。这一版没有功能改动，装上去用法与 1.2.0 一致。
