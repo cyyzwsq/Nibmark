@@ -55,7 +55,7 @@ def _text(value):
     return text or None
 
 
-def _to_int(value, default=0):
+def to_int(value, default=0):
     try:
         return max(0, int(value))
     except (TypeError, ValueError):
@@ -81,8 +81,8 @@ def read_session(store) -> SessionState:
     return SessionState(
         file=_text(store.value(KEY_LAST_FILE, "")),
         folder=_text(store.value(KEY_LAST_FOLDER, "")),
-        cursor=_to_int(store.value(KEY_CURSOR, 0)),
-        scroll=_to_int(store.value(KEY_SCROLL, 0)),
+        cursor=to_int(store.value(KEY_CURSOR, 0)),
+        scroll=to_int(store.value(KEY_SCROLL, 0)),
         tabs=tabs,
         active=_text(store.value("session/active", "")),
         workspace=workspace,

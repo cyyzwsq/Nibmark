@@ -79,6 +79,16 @@ KEY_TOOLBAR = "ui/toolbar"              # 格式工具条显隐
 KEY_ZOOM = "ui/zoom"                    # 视图缩放（0.7 ~ 2.0）
 KEY_PREVIEW_WIDTH = "ui/preview_width"  # 预览正文最大宽度（px）：0 表示铺满
 KEY_SYNC_SCROLL = "ui/sync_scroll"      # 编辑区与预览双向同步滚动
+KEY_UI_GEOMETRY = "ui/geometry"         # 窗口几何
+KEY_UI_SPLITTER = "ui/splitter"         # 分栏位置
+KEY_UI_SIDEBAR = "ui/sidebar"           # 侧栏显隐
+KEY_UI_PREVIEW = "ui/preview"           # 预览显隐
+KEY_RECENT_FILES = "files/recent"
+MAX_RECENT = 10
+KEY_RECENT_FOLDERS = "files/recent_folders"
+MAX_RECENT_FOLDERS = 6
+KEY_RECENT_WORKSPACES = "files/recent_workspaces"
+MAX_RECENT_WORKSPACES = 10
 KEY_IMAGE_COMPRESS = "images/compress"  # 粘贴大图自动压缩（长边上限 1920 px）
 KEY_AUTO_PAIR = "editor/auto_pair"      # 括号/引号自动配对
 
