@@ -137,6 +137,10 @@ def build_qss(t) -> str:
                 border-radius:5px;color:%(sub)s;}
     QPushButton#flatBtn:hover{background:%(hover)s;color:%(fg)s;}
     QPushButton#flatBtn:pressed{background:%(accent)s;color:%(bg)s;}
+    QToolButton#flatBtn{background:transparent;border:none;padding:3px 8px;
+                border-radius:5px;color:%(sub)s;font-size:12px;}
+    QToolButton#flatBtn:hover{background:%(hover)s;color:%(fg)s;}
+    QToolButton#flatBtn:pressed{background:%(accent)s;color:%(bg)s;}
     QCheckBox{color:%(sub)s;font-size:12px;spacing:6px;}
     QWidget#outlinePane{background:%(panel)s;}
     QWidget#sideHead{background:%(panel)s;border-bottom:1px solid %(line)s;}

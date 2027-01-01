@@ -19,6 +19,8 @@
 - fileops.py       打开 / 保存 / 拖放 / 文件树与文件夹操作
 - recent_ops.py    最近打开、开始页、外部改动检测
 - paste_ops.py     粘贴 / 拖入 / 插图（HTML 转 Markdown、位图落地成文件）
+- findbar.py       查找替换条（纯界面，和侧栏文件夹搜索共用一套选项控件）
+- find_ops.py      查找 / 替换 / 全文高亮与计数
 
 窗口里保留的：`_build_ui`（三栏骨架）、偏好读写、版本历史/设置等对话框入口，
 以及上面各模块要用到的共享状态（editor、preview、settings、folder_root…）。
@@ -41,22 +43,18 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import (
     QAction,
-    QColor,
     QDesktopServices,
     QFileSystemModel,
     QFont,
     QIcon,
     QKeySequence,
-    QTextCharFormat,
     QTextCursor,
-    QTextDocument,
     QTextFormat,
 )
 from PyQt6.QtWebEngineCore import QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -132,7 +130,8 @@ from .fileops import FileOpsMixin
 from .files import (
     write_text_file,
 )
-from .findtools import checked, regex_from_controls, replacement_for, selection_is_full_match
+from .find_ops import FindMixin
+from .findbar import FindBar
 from .formats import FormatMixin
 from .highlight import MarkdownHighlighter
 from .history import LIMIT as HISTORY_LIMIT
@@ -173,7 +172,7 @@ def _make_settings() -> QSettings:
 
 class NibmarkWindow(FormatMixin, ExportMixin, PreviewMixin, ThemeMixin,
                     OutlineMixin, SessionMixin, FileOpsMixin, RecentMixin,
-                    PasteMixin, QMainWindow):
+                    FindMixin, PasteMixin, QMainWindow):
     def __init__(self, restore_session=True, session_scope="main"):
         super().__init__()
         self.setWindowTitle(APP_NAME)
@@ -358,63 +357,19 @@ class NibmarkWindow(FormatMixin, ExportMixin, PreviewMixin, ThemeMixin,
         self._scroll_sync_timer.timeout.connect(self._push_scroll_to_preview)
         self.editor.verticalScrollBar().valueChanged.connect(self._on_editor_scrolled)
 
-        # 查找替换栏
-        self.find_bar = QFrame()
-        self.find_bar.setObjectName("findBar")
-        self.find_bar.setVisible(False)
-        fb = QHBoxLayout(self.find_bar)
-        fb.setContentsMargins(12, 6, 12, 6)
-        fb.setSpacing(6)
-
-        self.find_edit = QLineEdit()
-        self.find_edit.setPlaceholderText("查找内容")
-        self.find_edit.setMinimumWidth(150)
-        self.find_edit.returnPressed.connect(self.find_next)
-        self.find_edit.textChanged.connect(self.highlight_matches)
-
-        self.replace_edit = QLineEdit()
-        self.replace_edit.setPlaceholderText("替换为")
-        self.replace_edit.setMinimumWidth(150)
-        self.replace_edit.returnPressed.connect(self.replace_one)
-
-        self.case_box = QCheckBox("区分大小写")
-        self.case_box.stateChanged.connect(self.highlight_matches)
-
-        self.whole_box = QCheckBox("全词匹配")
-        self.whole_box.setToolTip("只匹配完整单词（英文、数字）")
-        self.whole_box.stateChanged.connect(self.highlight_matches)
-
-        self.regex_box = QCheckBox("正则")
-        self.regex_box.setToolTip("按正则表达式查找；替换时支持 \\1 分组引用")
-        self.regex_box.stateChanged.connect(self._on_regex_toggled)
-
-        self.find_count = QLabel("0/0")
-        self.find_count.setMinimumWidth(54)
-        self.find_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        def mk(text, slot, tip=""):
-            b = QPushButton(text)
-            b.setObjectName("flatBtn")
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip(tip or text)
-            b.clicked.connect(slot)
-            return b
-
-        fb.addWidget(QLabel("查找"))
-        fb.addWidget(self.find_edit)
-        fb.addWidget(self.find_count)
-        fb.addWidget(mk("↑", self.find_prev, "上一个（Ctrl+Shift+G）"))
-        fb.addWidget(mk("↓", self.find_next, "下一个（Ctrl+G）"))
-        fb.addSpacing(10)
-        fb.addWidget(QLabel("替换"))
-        fb.addWidget(self.replace_edit)
-        fb.addWidget(mk("替换", self.replace_one))
-        fb.addWidget(mk("全部替换", self.replace_all))
-        fb.addWidget(self.case_box)
-        fb.addWidget(self.whole_box)
-        fb.addWidget(self.regex_box)
-        fb.addStretch(1)
-        fb.addWidget(mk("✕", self.close_find, "关闭（Esc）"))
+        # 查找替换栏：界面在 findbar.py，动作在 find_ops.py
+        self.find_bar = FindBar(self)
+        self.find_edit = self.find_bar.find_edit
+        self.replace_edit = self.find_bar.replace_edit
+        self.case_box = self.find_bar.case_box
+        self.whole_box = self.find_bar.whole_box
+        self.regex_box = self.find_bar.regex_box
+        self.find_count = self.find_bar.find_count
+        self.find_bar.goto_requested.connect(self._find)
+        self.find_bar.replace_requested.connect(self.replace_one)
+        self.find_bar.replace_all_requested.connect(self.replace_all)
+        self.find_bar.close_requested.connect(self.close_find)
+        self.find_bar.query_changed.connect(self.highlight_matches)
 
         # ---- 左侧栏：文件树 / 大纲 / 搜索 三个页签 ----
         left = QWidget()
@@ -1723,179 +1678,6 @@ class NibmarkWindow(FormatMixin, ExportMixin, PreviewMixin, ThemeMixin,
         name = Path(self.current_file).name if self.current_file else "未命名.md"
         self.doc_tabs.setTabText(index, ("● " if self._dirty else "") + name)
         self.doc_tabs.setTabToolTip(index, self.current_file or "未命名文档")
-
-    # ------------------------------------------------------------ 查找替换
-    def open_find(self):
-        self._show_find(False)
-
-    def open_find_replace(self):
-        self._show_find(True)
-
-    def _show_find(self, replace):
-        self.find_bar.setVisible(True)
-        cur = self._cursor()
-        if cur.hasSelection():
-            sel = cur.selectedText().replace("\u2029", "\n")
-            if "\n" not in sel and len(sel) < 120:
-                self.find_edit.setText(sel)
-        (self.replace_edit if replace else self.find_edit).setFocus()
-        (self.replace_edit if replace else self.find_edit).selectAll()
-        self.highlight_matches()
-
-    def close_find(self):
-        self.find_bar.setVisible(False)
-        self._find_selections = []
-        self._refresh_extra_selections()
-        self.editor.setFocus()
-
-    def escape_action(self):
-        if self.find_bar.isVisible():
-            self.close_find()
-        elif self.isFullScreen():
-            self.showNormal()
-        elif getattr(self, "focus_mode", False):
-            self._set_focus_mode(False)
-        else:
-            self.editor.setFocus()
-
-    def _flags(self, backward=False):
-        flags = QTextDocument.FindFlag(0)
-        if self.case_box.isChecked():
-            flags |= QTextDocument.FindFlag.FindCaseSensitively
-        if backward:
-            flags |= QTextDocument.FindFlag.FindBackward
-        return flags
-
-    def _on_regex_toggled(self):
-        enable = self.regex_box.isChecked()
-        # 正则模式下“全词匹配”没有意义，由正则自己控制边界
-        self.whole_box.setEnabled(not enable)
-        self.highlight_matches()
-
-    def _regex(self):
-        """按当前开关构建正则；表达式非法或为空返回 None。"""
-        return regex_from_controls(self)
-
-    def _find(self, backward=False):
-        if not self.find_edit.text():
-            self.statusBar().showMessage("请输入查找内容", 1500)
-            return False
-        doc = self.editor.document()
-        rx = self._regex()
-        if rx is None:
-            self.statusBar().showMessage("正则表达式无效", 2500)
-            self.highlight_matches()
-            return False
-        flags = QTextDocument.FindFlag.FindBackward if backward else QTextDocument.FindFlag(0)
-        cur = doc.find(rx, self.editor.textCursor(), flags)
-        if cur.isNull():
-            edge = QTextCursor(doc)
-            edge.movePosition(QTextCursor.MoveOperation.End if backward
-                              else QTextCursor.MoveOperation.Start)
-            cur = doc.find(rx, edge, flags)
-        if cur.isNull():
-            self.statusBar().showMessage("没有找到匹配项", 2000)
-            self.highlight_matches()
-            return False
-        self.editor.setTextCursor(cur)
-        self.highlight_matches()
-        return True
-
-    def find_next(self): self._find(False)
-    def find_prev(self): self._find(True)
-
-    def replace_one(self):
-        if not self.find_edit.text():
-            return
-        rx = regex_from_controls(self)
-        if rx is None:
-            self.statusBar().showMessage("正则表达式无效", 2500)
-            return
-        cur = self._cursor()
-        if selection_is_full_match(cur, rx):
-            sel = cur.selectedText().replace("\u2029", "\n")
-            repl = replacement_for(rx, sel, self.replace_edit.text(),
-                                   checked(self, "regex_box"))
-            cur.insertText(repl)
-            self.editor.setTextCursor(cur)
-        self._find(False)
-
-    def replace_all(self):
-        if not self.find_edit.text():
-            return
-        rx = regex_from_controls(self)
-        if rx is None:
-            self.statusBar().showMessage("正则表达式无效", 2500)
-            return
-        repl = self.replace_edit.text()
-        use_regex = checked(self, "regex_box")
-        doc = self.editor.document()
-        cur = QTextCursor(doc)
-        count = 0
-        cur.beginEditBlock()
-        while True:
-            cur = doc.find(rx, cur, QTextDocument.FindFlag(0))
-            if cur.isNull():
-                break
-            if cur.selectionStart() == cur.selectionEnd():
-                cur.movePosition(QTextCursor.MoveOperation.NextCharacter)
-                continue
-            matched_text = cur.selectedText().replace("\u2029", "\n")
-            cur.insertText(replacement_for(rx, matched_text, repl, use_regex))
-            count += 1
-        cur.endEditBlock()
-        self.statusBar().showMessage(f"已替换 {count} 处", 3000)
-        self.highlight_matches()
-
-    def highlight_matches(self):
-        needle = self.find_edit.text()
-        if not needle or not self.find_bar.isVisible():
-            self._find_selections = []
-            self._refresh_extra_selections()
-            self.find_count.setText("0/0")
-            return
-        rx = self._regex()
-        if rx is None:
-            self._find_selections = []
-            self._refresh_extra_selections()
-            self.find_count.setText("0/0")
-            return
-
-        doc = self.editor.document()
-        fmt = QTextCharFormat()
-        if self.current_theme()["dark"]:
-            fmt.setBackground(QColor("#5c4a12"))
-            fmt.setForeground(QColor("#fff3cd"))
-        else:
-            fmt.setBackground(QColor("#ffe58f"))
-            fmt.setForeground(QColor("#000000"))
-
-        max_highlight = 2000      # 大文件搜常见字符时不建几万个 ExtraSelection 卡死界面
-        sels, total = [], 0
-        cur = QTextCursor(doc)
-        while True:
-            cur = doc.find(rx, cur, QTextDocument.FindFlag(0))
-            if cur.isNull():
-                break
-            if cur.selectionStart() == cur.selectionEnd():
-                cur.movePosition(QTextCursor.MoveOperation.NextCharacter)
-                continue
-            total += 1
-            if len(sels) < max_highlight:
-                sel = QTextEdit.ExtraSelection()
-                sel.format = fmt
-                sel.cursor = QTextCursor(cur)
-                sels.append(sel)
-        self._find_selections = sels
-        self._refresh_extra_selections()
-
-        cpos = self.editor.textCursor().position()
-        current = 0
-        for i, sel in enumerate(sels, 1):
-            if sel.cursor.selectionStart() <= cpos <= sel.cursor.selectionEnd():
-                current = i
-                break
-        self.find_count.setText(f"{current}/{total}")
 
     def new_window(self):
         """再开一个窗口；由 app 上的工厂决定新窗口是否需要恢复会话。"""
