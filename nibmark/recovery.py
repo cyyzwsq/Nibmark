@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """草稿快照：未保存的内容定期落到用户目录，进程异常退出后下次启动可恢复。
 
 只保留一个槽位（draft.md + draft.json）：

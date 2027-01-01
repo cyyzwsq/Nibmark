@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """PDF 页码：模板生成 + 叠加（缺 pypdf 时优雅降级）。"""
 import os
 import tempfile

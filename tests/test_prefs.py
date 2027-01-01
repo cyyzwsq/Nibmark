@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """设置导出/导入：类型整理、结构校验、未知键忽略、坏值报错。"""
 import json
 import os

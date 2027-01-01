@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """命名工作区：保存/读取多个根目录与活动根目录。"""
 import json
 import os

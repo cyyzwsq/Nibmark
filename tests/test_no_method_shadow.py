@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """静态守卫：类的实例属性不能和同名方法打架。
 
 `self.theme_label = QLabel()` 这样的属性一旦和 `def theme_label(self)` 重名，

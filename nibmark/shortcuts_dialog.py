@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """自定义快捷键对话框：命令表、逐条改键、恢复默认、冲突提示。"""
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """PDF 导出选项：纸张 / 方向 / 边距 → QPageLayout，外加主题分组。"""
 import os
 import types

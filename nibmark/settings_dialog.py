@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """偏好设置对话框：外观 + 编辑器 + 图片与保存三页。"""
 import os
 from pathlib import Path

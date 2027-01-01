@@ -1,5 +1,6 @@
 ﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Nibmark 启动入口（薄壳）。
 
 真正的代码在 nibmark/ 包里：

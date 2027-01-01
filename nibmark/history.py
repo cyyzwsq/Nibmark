@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """文档级版本历史：每次保存留一份快照，最多 10 份，可回滚。
 
 放在 `%APPDATA%/Nibmark/history/<路径哈希>/` 下，一个文档一个目录，

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """偏好的导出与导入：把认识的 QSettings 键装进一份 JSON，换机器时搬过去。
 
 只搬"设置"，不搬最近打开、会话、窗口几何这些跟本机路径绑定的东西——

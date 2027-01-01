@@ -2,6 +2,25 @@
 
 版本号与 `nibmark/config.py` 的 `__version__`、`setup.iss` 的 `AppVer` 保持一致。
 
+## 1.3.0 — 2027-01-01
+
+整包改为 **GPLv3 开源**，同时把打包体积压下来一档。这一版没有功能改动，装上去用法与 1.2.0 一致。
+
+### 许可
+
+- **许可改为 GPLv3**：`LICENSE` 换成 GNU 官方全文（35 KB，未经改动），不再用 BSD-3-Clause。原有 BSD-3 与本项目自有的这部分代码版权人相同，可以单方面改为更严格的 GPLv3；从这一版起分发二进制必须同时提供源码。
+- **界面里能查到许可与源码**：「关于 Nibmark」列出 GPLv3、GitHub / Gitee 地址；「帮助 → 开源组件与许可」的兜底文案同步改口；新增 **帮助 → 获取源码（GPLv3 要求）** 直达仓库，装完机器上也能找到对应源码。
+- **安装包许可页**展示 GPLv3 全文（`LicenseFile=LICENSE`），装之前就能读到条款与免责声明。
+- `THIRD_PARTY_NOTICES.md` 重写：说明为什么选 GPLv3（PyQt6 是 GPLv3 / 商业双授权）以及分发时的五项义务（二进制配源码、保留声明、改动开源、无担保、许可页可见）。
+- `Nibmark.exe` 的版权字段由 `BSD-3-Clause` 改为 `GPL-3.0-or-later`。
+- 全部 70 个 Python 源码文件头部加 `SPDX-License-Identifier: GPL-3.0-or-later`，扫描工具可识别。
+- 版本号 1.2.0 → **1.3.0**（`config.py` 与 `setup.iss` 同步，构建脚本会校验），安装包改名为 `Nibmark-Setup-1.3.0.exe`。
+
+### 工程与打包
+
+- 打包后自动裁剪用不到的 Qt 运行时：只留中英两种 `qtwebengine_locales` 与 `qtbase_zh_CN` 翻译，删掉 QtQuick3D / QuickControls2 样式 / 多媒体 / 冗余 QML 目录。运行目录 437.7 MB → 334.5 MB（文件 2675 → 1804），安装包 121.2 MB → 95.3 MB；`--full` 可退回完整 Qt，`--no-sw-opengl` 可再删 19.7 MB 的软件 OpenGL 兜底。
+- 新增 `tests/test_license.py`（许可文件、版本元数据、源码 SPDX 头的一致性）与 `tests/test_build_slim.py`（10 例裁剪规则）。
+
 ## 1.2.0 — 2026-12-31
 
 按 `PRODUCT_REVIEW.md` 的 P0 / P1 清单落地，重点补「合规可见、导出可控、粘贴可用、工程可维护」四块。
@@ -30,7 +49,6 @@
 - 设置里「图片与保存」页新增图片压缩开关，恢复默认会一并勾回。
 - `Nibmark.spec` 的 datas 补 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`、excludes 补 `numpy`；`.gitignore` 放行 `Nibmark.spec`，spec 纳入版本库。
 - `Nibmark.exe` 现在带 Windows 版本资源（`build/version_info.txt` 由构建脚本按 `config.__version__` 生成），文件属性里能看出装的是哪一版；资源管理器里以前这四栏是空的。
-- 打包后自动裁剪用不到的 Qt 运行时：只留中英两种 `qtwebengine_locales`、`qtbase_zh_CN` 翻译，删掉 QtQuick3D / Qt6QuickControls2 样式 / 多媒体 / 冗余 QML 目录。运行目录 437.7 MB → 334.5 MB（文件 2675 → 1804），安装包 121.2 MB → 95.3 MB；`--full` 可退回完整 Qt，`--no-sw-opengl` 可再删掉 19.7 MB 的软件 OpenGL 兜底。启动、预览（代码高亮 / KaTeX / Mermaid）、导出 PDF 均已实测正常。
 - 导出 PDF 不再固定 A4 / 12 mm，默认值与旧行为一致，老用户不改设置也看不出差别。
 - 主题下拉里显示的就是主题名本身（`极客黑` 而不是 `极客黑 ·自定义`），来源改由分组标题表达。
 - 启动脚本与打包脚本改用英文名：`run.bat`、`build-exe.bat`（原来的中文名在部分命令行、CI 日志里显示成乱码）；`setup.bat` 保持不变，三个脚本都只是 `tools/build.py` / `main.py` 的薄封装。

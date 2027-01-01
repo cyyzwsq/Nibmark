@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """7 套内置主题与 Qt 样式表。
 
 主题字典同时驱动界面 QSS、预览 CSS、代码高亮和 Mermaid 底色，

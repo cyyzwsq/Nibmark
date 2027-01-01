@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """给导出的 PDF 补页码（可选再加文档标题）。
 
 `QWebEnginePage.printToPdf` 打出来的 PDF 没有页眉页脚，Chromium 那一套

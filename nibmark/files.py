@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Markdown 文本读写：识别 BOM / 常见编码，原子保存。
 
 不依赖 Qt，方便单独测试。

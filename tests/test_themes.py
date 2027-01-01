@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """主题表的一致性：字段齐全、颜色可派生、Pygments 样式名有效。"""
 import unittest
 

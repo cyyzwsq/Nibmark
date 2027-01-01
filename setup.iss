@@ -2,7 +2,7 @@
 ; 编译：ISCC.exe setup.iss
 
 #define AppName "Nibmark"
-#define AppVer "1.2.0"
+#define AppVer "1.3.0"
 #define AppExe "Nibmark.exe"
 
 [Setup]
@@ -36,7 +36,7 @@ CloseApplications=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-; 许可页：BSD-3-Clause + 第三方组件声明，二进制分发才算"随附"
+; 许可页：GPLv3 全文（LICENSE）+ 第三方组件声明；GPLv3 要求分发二进制时同时提供源码
 LicenseFile=LICENSE
 InfoBeforeFile=THIRD_PARTY_NOTICES.md
 

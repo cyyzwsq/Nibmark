@@ -1,4 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """路径、全局常量与偏好键名。
 
 三种运行形态下路径的取法：
@@ -11,7 +12,14 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Nibmark"
-__version__ = "1.2.0"
+__version__ = "1.3.0"
+
+# 许可与源码地址：GPLv3 要求分发二进制时同时提供源码，这一份地址两边（关于框、
+# 安装包、README）都用同一处，改仓库时只改这里。
+LICENSE_ID = "GPL-3.0-or-later"
+LICENSE_NAME = "GNU 通用公共许可证第 3 版（GPLv3）"
+SOURCE_HOME = "https://github.com/cyyzwsq/Nibmark"
+SOURCE_MIRROR = "https://gitee.com/cyyzwsq/nibmark"
 
 # QSettings 身份。
 SETTINGS_ORG = "Nibmark"

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """命令面板：一个输入框搜所有菜单命令，回车执行。"""
 from collections import namedtuple
 

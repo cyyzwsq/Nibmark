@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """多窗口生命周期、同文件定位与第二进程参数分发。"""
 import json
 import uuid

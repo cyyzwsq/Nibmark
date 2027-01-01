@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """版本历史：留快照、去重、限量、按时间倒序、差异摘要、清理。
 
 用临时目录顶替 `%APPDATA%/Nibmark/history`，不碰真实用户数据。

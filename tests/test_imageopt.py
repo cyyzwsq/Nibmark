@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """大图自动压缩：只动位图，不改动图与矢量图。"""
 import os
 import unittest

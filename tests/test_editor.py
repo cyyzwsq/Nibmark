@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """离屏验证编辑器列表续号、多行前缀 / 缩进与自定义主题解析（不需要 WebEngine 窗口）。"""
 import os
 import tempfile

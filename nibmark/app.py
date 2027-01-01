@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """应用入口：建 QApplication、开主窗口、处理命令行里的文件路径。"""
 import sys
 

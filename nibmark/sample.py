@@ -1,4 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """启动时显示的示例文档。"""
 
 SAMPLE_DOC = r'''# Nibmark

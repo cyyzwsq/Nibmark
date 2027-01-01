@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """HTML → Markdown：网页富文本粘贴的核心转换规则。"""
 import unittest
 

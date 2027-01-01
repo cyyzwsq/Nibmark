@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """版本号一致性：程序内版本、安装包版本、CHANGELOG 段落必须是一个数。"""
 import re
 import sys

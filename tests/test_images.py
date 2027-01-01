@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """图片落盘策略：存放位置、文件名、链接形式。"""
 import os
 import tempfile

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """文本读写：BOM、编码回退、原子写入。"""
 import tempfile
 import unittest

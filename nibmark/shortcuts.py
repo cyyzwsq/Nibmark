@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """自定义快捷键：把每个命令当前的键位存成 JSON，由用户改、按命令名恢复默认。
 
 命令用"槽函数名"当标识（`new_file`、`fmt_bold` 这类），所以键位表能跟着菜单

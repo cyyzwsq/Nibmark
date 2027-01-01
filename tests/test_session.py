@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """会话状态、草稿快照与崩溃日志的纯逻辑测试（不需要 Qt 窗口）。"""
 import datetime
 import sys

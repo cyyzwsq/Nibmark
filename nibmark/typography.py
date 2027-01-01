@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """中文排版检查：只找可以商量的小毛病，不自动改稿。
 
 规则故意保守，避免把代码、网址、数字小数当成排版问题：

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 import json
 import os
 import unittest
@@ -78,9 +79,44 @@ class ResolveTargetTests(unittest.TestCase):
 
 
 class NoRunningInstanceTests(unittest.TestCase):
+    def setUp(self):
+        # 开发机上常常真开着一个 Nibmark，占着 nibmark-<用户> 这个名字；
+        # 换成一次性的实例名，才能稳定断言「没人监听时安静返回 False」。
+        self._old = os.environ.get("NIBMARK_INSTANCE")
+        os.environ["NIBMARK_INSTANCE"] = f"unit-test-{os.getpid()}-{id(self)}"
+
+    def tearDown(self):
+        if self._old is None:
+            os.environ.pop("NIBMARK_INSTANCE", None)
+        else:
+            os.environ["NIBMARK_INSTANCE"] = self._old
+
     def test_notify_returns_false_without_server(self):
         # 单元测试环境里没有窗口在监听，应当安静地返回 False
         self.assertFalse(notify_running_instance(["x.md"], timeout_ms=50))
+
+
+class InstanceNameOverrideTests(unittest.TestCase):
+    def setUp(self):
+        self._old = os.environ.get("NIBMARK_INSTANCE")
+
+    def tearDown(self):
+        if self._old is None:
+            os.environ.pop("NIBMARK_INSTANCE", None)
+        else:
+            os.environ["NIBMARK_INSTANCE"] = self._old
+
+    def test_override_replaces_user_name(self):
+        os.environ["NIBMARK_INSTANCE"] = "second"
+        self.assertEqual(server_name(), "nibmark-second")
+
+    def test_override_is_sanitized(self):
+        os.environ["NIBMARK_INSTANCE"] = r"a\b c"
+        self.assertEqual(server_name(), "nibmark-a_b_c")
+
+    def test_empty_override_falls_back_to_user(self):
+        os.environ["NIBMARK_INSTANCE"] = ""
+        self.assertNotEqual(server_name(), "nibmark-")
 
 
 if __name__ == "__main__":

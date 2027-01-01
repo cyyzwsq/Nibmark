@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """粘贴 / 插入图片时的落盘策略。
 
 只管路径计算，不碰 Qt：传入图片字节或已存在的源文件路径，

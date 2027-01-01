@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Markdown → Word（.docx）导出。
 
 不依赖 python-docx：直接用标准库拼 OOXML，把 Markdown 渲染出的 HTML

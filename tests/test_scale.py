@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """规模基线：10 万字上下的大文档不能让渲染、大纲、定位慢到卡手。
 
 报告里 R5 提到"没有性能基线"，这里不追求精确 benchmark（机器差异太大），

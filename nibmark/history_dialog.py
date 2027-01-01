@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """版本历史对话框：左边列快照，右边看与当前文档的差异，选中后可恢复。"""
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (

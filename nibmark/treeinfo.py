@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """文件树的纯逻辑：按文件名筛选、当前文件的面包屑。"""
 from pathlib import Path
 

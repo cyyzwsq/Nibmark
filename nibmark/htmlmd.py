@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """把剪贴板里的 HTML 片段转成 Markdown。
 
 写作场景里最高频的动作之一是「从网页复制一段文字粘进来」。浏览器给的

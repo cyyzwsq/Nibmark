@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """front matter 识别：预览不再把开头的元信息当成一条分割线。"""
 import unittest
 

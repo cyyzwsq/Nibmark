@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """粘贴 / 拖入图片时的体积控制。
 
 一张 4K 截图动辄 3~8 MB，直接落盘会让笔记目录半年就鼓起来。这里在写入前

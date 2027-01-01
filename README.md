@@ -2,13 +2,16 @@
 
 > **Nibmark** = nib（笔尖）+ mark（标记）。笔尖在纸上留下一道标记，就是写 Markdown 这件事本身。中文可叫「笔锋」。
 >
-> 当前版本 **1.2.0**（更新内容见 [CHANGELOG.md](CHANGELOG.md)）。
+> 当前版本 **1.3.0**（更新内容见 [CHANGELOG.md](CHANGELOG.md)）。
+>
+> 本项目以 **GPLv3** 开源发布，源码在 [GitHub](https://github.com/cyyzwsq/Nibmark) / [Gitee](https://gitee.com/cyyzwsq/nibmark)。
 
 一个纯本地运行的 Markdown 编辑器：左边是文件树 / 大纲 / 搜索，中间写源码，右边实时预览。菜单栏仿 VS Code，所有功能都能从菜单点。主题、代码高亮、公式、流程图全部离线，正文与设置都留在本机。
 
 - **平台**：Windows 10 / 11（x64），源码方式也支持 Python 3.9+ 的其它桌面环境
-- **许可**：BSD-3-Clause，第三方组件与分发义务见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- **许可**：**GPLv3**（`LICENSE` 全文），源码与安装包一起提供；第三方组件与分发义务见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - **不联网**：没有账号、没有云端、没有遥测；唯一的外部访问是你自己文档里的远程图片
+- **源码**：[GitHub](https://github.com/cyyzwsq/Nibmark) · [Gitee](https://gitee.com/cyyzwsq/nibmark)（`帮助 → 获取源码` 也能直接打开）
 
 ![Nibmark 浅色主题](docs/screenshots/ui-light.png)
 
@@ -33,6 +36,7 @@
 | [七、开发与测试](#七开发与测试) | 跑测试、改代码前该知道的事 |
 | [八、常见问题](#八常见问题) | 启动、预览、导出、字体 |
 | [九、技术说明](#九技术说明) | 架构与几个关键实现 |
+| [十、许可与源码](#十许可与源码gplv3) | 为什么是 GPLv3、分发时要做什么 |
 
 ---
 
@@ -575,7 +579,7 @@ python tools\build.py --no-sw-opengl  rem 连 opengl32sw.dll 一起删，再省�
 
 ### 做成安装包（Setup.exe）
 
-已编好的安装包：`installer/Nibmark-Setup-1.2.0.exe`（95.3 MB，334.5 MB 运行时用 LZMA2 压下来）；`1.1.0`、`1.0.0` 的同名文件也留在 `installer/` 里对比用。重打一次就是 `python tools\build.py`，版本号**只认 `nibmark/config.py` 的 `__version__`**：构建脚本用它在 `build/version_info.txt` 里生成 Windows 版本资源（文件属性里能看到「文件版本 1.2.0」），`setup.iss` 里的 `AppVer` 仍需手工与之一致（安装包名与「应用和功能」里的版本取自这里）。
+已编好的安装包：`installer/Nibmark-Setup-1.3.0.exe`（95.3 MB，334.5 MB 运行时用 LZMA2 压下来）；`1.2.0`、`1.1.0`、`1.0.0` 的同名文件也留在 `installer/` 里对比用。重打一次就是 `python tools\build.py`，版本号**只认 `nibmark/config.py` 的 `__version__`**：构建脚本用它在 `build/version_info.txt` 里生成 Windows 版本资源（文件属性里能看到「文件版本 1.2.0」），`setup.iss` 里的 `AppVer` 仍需手工与之一致（安装包名与「应用和功能」里的版本取自这里）。
 
 脚本会先核对两处版本号是否一致，不一致直接停下——上一版就是因为改了 `config.py` 忘了改 `AppVer`，装出来的包叫旧名字、程序里显示新版本。
 
@@ -675,3 +679,43 @@ A：切一次就会记住（存在系统注册表的 `QSettings` 里），下次
 
 
 
+
+
+---
+
+## 十、许可与源码（GPLv3）
+
+本项目以 **GNU 通用公共许可证第 3 版（GPLv3）** 发布，`LICENSE` 是 GNU 官方全文（未经改动）。
+
+> 本程序是自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证第 3 版
+> （或你选择的任何更新版本）条款，重新分发和/或修改它。本程序基于「有用」的期望分发，
+> 但不提供任何担保，也不保证适销性或特定用途适用性——详见 `LICENSE` 第 15、16 条。
+>
+> Copyright (C) 2026 C语言中文社区
+
+### 为什么是 GPLv3 而不是 MIT / BSD
+
+界面和预览基于 **PyQt6**，而 PyQt6 是 **GPLv3 / 商业双授权**。只要用它，分发二进制就得整体
+遵循 GPLv3；之前项目挂 BSD-3 却发闭源安装包，是个真实的授权缺口。三条路里选了最省事、
+也最符合「本地工具、源码公开」这条产品定位的一条：
+
+| 路线 | 代价 | 结论 |
+| --- | --- | --- |
+| **整包 GPLv3 开源** | 代码必须公开，别人改动后分发也得公开 | ✅ 采纳 |
+| 买 Riverbank 商业授权 | 每年一笔授权费，闭源可行 | 未采纳 |
+| 迁 PySide6（LGPL） | 换绑定层，签名/异常/打包行为都要重测 | 未采纳 |
+
+### 分发时要做什么
+
+1. **二进制配源码**：发安装包或 `dist` 目录时，同时给出同版本源码——仓库链接即可：
+   [GitHub](https://github.com/cyyzwsq/Nibmark) · [Gitee](https://gitee.com/cyyzwsq/nibmark)；程序里
+   `帮助 → 获取源码（GPLv3 要求）` 直接跳转，装完也能找到。
+2. **别删声明**：`LICENSE`、`THIRD_PARTY_NOTICES.md`、`帮助 → 开源组件与许可` 都随包保留，
+   安装包许可页展示的就是 `LICENSE` 全文。
+3. **改了也要开源**：二次修改后分发，修改部分同样按 GPLv3 提供源码。
+4. **无担保**：作者不承担使用后果，商用前请自行评估。
+
+第三方组件各自的许可（Markdown/Pygments 的 BSD、KaTeX/Mermaid 的 MIT、PyQt6 的 GPLv3）
+与它们的义务，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+源码文件的头部统一带一行 `SPDX-License-Identifier: GPL-3.0-or-later`，扫描工具能直接识别。

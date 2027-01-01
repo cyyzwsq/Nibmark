@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """单实例：第二次启动把文件交给已开的窗口，避免两个进程同时改同一个文件。
 
 用 QLocalServer / QLocalSocket 在本机做交接，不依赖管理员权限，也不写注册表。
@@ -29,7 +30,14 @@ def resolve_target(argv, cwd=None):
 
 
 def server_name():
-    """按用户隔离：同一台机器上不同账号各开各的窗口。"""
+    """按用户隔离：同一台机器上不同账号各开各的窗口。
+
+    设了环境变量 `NIBMARK_INSTANCE` 就用它当实例名——测试需要一个保证没人监听的
+    名字（否则开发机上真开着窗口时用例会误判），也方便有意并排跑两个实例。
+    """
+    override = os.environ.get("NIBMARK_INSTANCE")
+    if override:
+        return "nibmark-" + _ID_RE.sub("_", override)
     user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
     if not user:
         try:

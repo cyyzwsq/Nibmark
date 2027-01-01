@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """中文排版检查结果面板：列问题、跳源码，不改稿。"""
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (

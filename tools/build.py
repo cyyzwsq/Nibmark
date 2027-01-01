@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Nibmark 唯一构建入口：清理 → PyInstaller → 瘦身 → 随附许可 → 可选安装包。
 
 用法（在项目根目录）：
@@ -116,7 +117,7 @@ def write_version_file(version):
         "         StringStruct('FileDescription', 'Nibmark — 本地 Markdown 编辑器'),\n"
         f"         StringStruct('FileVersion', '{version}'),\n"
         "         StringStruct('InternalName', 'Nibmark'),\n"
-        "         StringStruct('LegalCopyright', 'BSD-3-Clause'),\n"
+        "         StringStruct('LegalCopyright', 'GPL-3.0-or-later'),\n"
         "         StringStruct('OriginalFilename', 'Nibmark.exe'),\n"
         "         StringStruct('ProductName', 'Nibmark'),\n"
         f"         StringStruct('ProductVersion', '{version}')])\n"

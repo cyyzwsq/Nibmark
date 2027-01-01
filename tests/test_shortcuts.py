@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """自定义快捷键：键位表的存取、合并、冲突检测与对话框构造。"""
 import os
 import sys

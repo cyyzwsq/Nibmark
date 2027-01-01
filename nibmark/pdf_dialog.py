@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """导出 PDF 前的一张选项卡：纸张、方向、页边距、页码与页眉。
 
 只负责"选参数"和"把参数换成 QPageLayout"，不碰渲染与写文件，

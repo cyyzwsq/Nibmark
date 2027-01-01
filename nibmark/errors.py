@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """日志与未捕获异常兜底。
 
 窗口版 exe 没有控制台，异常默认既看不见也留不下痕迹：

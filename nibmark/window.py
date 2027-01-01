@@ -1,4 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """主窗口：三栏布局、菜单栏、文件树、查找替换、主题与偏好。"""
 import json
 import os
@@ -109,12 +110,15 @@ from .config import (
     KEY_TOOLBAR,
     KEY_WORD_WRAP,
     KEY_ZOOM,
+    LICENSE_NAME,
     PREVIEW_WIDTH_DEFAULT,
     PREVIEW_WIDTH_MAX,
     PREVIEW_WIDTH_MIN,
     RES_DIR,
     SETTINGS_APP,
     SETTINGS_ORG,
+    SOURCE_HOME,
+    SOURCE_MIRROR,
     TARGET_WORDS_MAX,
     THEME_DIR,
     WORK_DIR,
@@ -1739,6 +1743,7 @@ class NibmarkWindow(QMainWindow):
         self._act(m, "快捷键一览", self.show_shortcuts, "F1")
         self._act(m, "自定义快捷键…", self.open_shortcut_editor)
         self._act(m, "开源组件与许可", self.show_third_party_notices)
+        self._act(m, "获取源码（GPLv3 要求）", self.open_source_home)
         self._act(m, "打开日志目录", self.open_log_folder)
         self._act(m, "关于 Nibmark", self.show_about)
 
@@ -2319,7 +2324,9 @@ class NibmarkWindow(QMainWindow):
             self, "关于 Nibmark",
             f"<b>Nibmark</b> {__version__}<br><br>"
             f"本地 Markdown 编辑器，写作、预览、导出都不需要联网。<br><br>"
-            f"许可：BSD-3-Clause · 第三方组件见「帮助 → 开源组件与许可」<br>"
+            f"许可：{LICENSE_NAME} · 第三方组件见「帮助 → 开源组件与许可」<br>"
+            f"源码：<a href='{SOURCE_HOME}'>{SOURCE_HOME}</a><br>"
+            f"镜像：<a href='{SOURCE_MIRROR}'>{SOURCE_MIRROR}</a><br><br>"
             f"主题 {len(self.all_themes())} 套 · Pygments 离线高亮 · KaTeX · Mermaid<br>"
             f"资源：{'本地离线' if self.assets['offline'] else 'CDN'}<br>"
             f"运行环境：Python {platform.python_version()} · "
@@ -2327,6 +2334,10 @@ class NibmarkWindow(QMainWindow):
             f"主题目录：{THEME_DIR}<br>"
             f"数据目录：{user_data_dir()}<br>"
             f"日志目录：{log_dir()}")
+
+    def open_source_home(self):
+        """GPLv3 要求随二进制给源码：菜单里留一条直达仓库的入口。"""
+        QDesktopServices.openUrl(QUrl(SOURCE_HOME))
 
     # ------------------------------------------------------------ 设置
     def show_third_party_notices(self):
@@ -2342,10 +2353,11 @@ class NibmarkWindow(QMainWindow):
                 continue
         if not text:
             text = (
-                "Nibmark 以 BSD-3-Clause 许可发布。\n\n"
+                f"Nibmark 以 {LICENSE_NAME} 发布，源码在 {SOURCE_HOME}\n"
+                f"（镜像：{SOURCE_MIRROR}）。分发二进制时请一并提供同一版本的源码。\n\n"
                 "捆绑的第三方组件：\n"
-                "- Qt / PyQt6：GPLv3 或商业授权（见 https://www.riverbankcomputing.com）\n"
-                "- Python-Markdown：BSD\n"
+                "- Qt / PyQt6：GPLv3（本项目按其条款分发）\n"
+                "- Python-Markdown：BSD-3-Clause\n"
                 "- Pygments：BSD-2-Clause\n"
                 "- KaTeX：MIT\n"
                 "- Mermaid：MIT\n"

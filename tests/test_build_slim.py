@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """打包瘦身规则的行为测试：白名单内的文件留下，白名单外的删掉。
 
 这些规则如果写错（比如把 `en-US.pak` 也删了、或把 `Qt6Core.dll` 卷进去），

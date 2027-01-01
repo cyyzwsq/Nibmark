@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """文件夹级替换：先出计划、再写盘、可撤销，且不破坏原文件编码。"""
 import sys
 import tempfile

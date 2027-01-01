@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """导出前的图片引用检查：找出 Markdown 里指向不存在文件的本地图片。"""
 import re
 from pathlib import Path

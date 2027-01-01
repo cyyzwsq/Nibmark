@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """源码区的 Markdown 语法高亮。
 
 只做视觉提示，不改动文本内容：标题、引用、列表、任务项、水平线、围栏代码块

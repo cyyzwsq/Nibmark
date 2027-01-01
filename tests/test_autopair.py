@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """自动配对：补齐、跳过、成对删除、选区包裹、不该插手的场合。"""
 import os
 import sys

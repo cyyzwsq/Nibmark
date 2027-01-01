@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """会话状态：上次打开的文件、文件夹与光标位置，用于下次启动恢复。
 
 只依赖一个提供 value() / setValue() / sync() 的存储对象（QSettings 或测试替身），

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """离屏验证源码区语法高亮：主题配色、围栏代码块跨行、关闭后清空。"""
 import os
 import unittest

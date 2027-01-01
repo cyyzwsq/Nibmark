@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """从 PDF 文件里读页数：导出完成后给一句「共 N 页」。"""
 import re
 

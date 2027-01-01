@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Markdown 到 HTML 的渲染管线。
 
 围栏代码块与公式先抽成占位符，交给 markdown 库处理正文，

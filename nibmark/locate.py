@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# SPDX-License-Identifier: GPL-3.0-or-later
 """预览 → 源码定位：把预览里点到的文字对回 Markdown 源码行。
 
 预览是渲染后的 HTML，源码里的 `**`、`` ` ``、链接语法在预览里都不见了，
