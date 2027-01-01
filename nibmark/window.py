@@ -16,18 +16,11 @@ from PyQt6.QtCore import (
     QDir,
     QFile,
     QFileSystemWatcher,
-    QObject,
     QPoint,
-    QRect,
-    QRegularExpression,
     QSettings,
-    QSize,
-    QSortFilterProxyModel,
     Qt,
-    QThread,
     QTimer,
     QUrl,
-    pyqtSignal,
 )
 from PyQt6.QtGui import (
     QAction,
@@ -39,20 +32,17 @@ from PyQt6.QtGui import (
     QIcon,
     QImage,
     QKeySequence,
-    QPainter,
     QPalette,
-    QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
     QTextFormat,
 )
-from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+from PyQt6.QtWebEngineCore import QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -65,7 +55,6 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
-    QProgressDialog,
     QPushButton,
     QSplitter,
     QStackedWidget,
@@ -81,7 +70,6 @@ from PyQt6.QtWidgets import (
 )
 
 from . import prefs
-from .autopair import handle_backspace, handle_typing
 from .command_palette import Command, CommandPalette
 from .config import (
     APP_NAME,
@@ -127,8 +115,9 @@ from .config import (
     __version__,
     user_data_dir,
 )
-from .docx_export import write_docx
+from .editor import Editor
 from .errors import log_dir
+from .exporters import ExportMixin
 from .files import (
     add_recent,
     create_doc_file,
@@ -145,6 +134,8 @@ from .files import (
     validate_folder_name,
     write_text_file,
 )
+from .findtools import checked, regex_from_controls, replacement_for, selection_is_full_match
+from .formats import FormatMixin
 from .highlight import MarkdownHighlighter
 from .history import LIMIT as HISTORY_LIMIT
 from .history import cleanup_stale as cleanup_history
@@ -153,11 +144,10 @@ from .history_dialog import HistoryDialog
 from .htmlmd import html_to_markdown
 from .imageopt import optimize_bytes, optimize_image
 from .images import MODE_CUSTOM, MODE_DOC_ASSETS, absolute_link, copy_file, save_bytes
-from .locate import SourceIndex, match_task, task_lines
+from .menus import SHORTCUT_HELP, MenuBuilder
 from .pdf_dialog import PAPERS as PDF_PAPERS
-from .pdf_dialog import PdfExportDialog, build_layout
-from .pdfinfo import page_count
-from .pdfstamp import FOOTER_TEMPLATE, stamp_pdf
+from .preview_ops import PreviewMixin
+from .preview_page import PreviewPage
 from .recovery import (
     clear_draft,
     clear_draft_slot,
@@ -172,25 +162,13 @@ from .recovery import (
     save_draft_slot,
     should_offer_recovery,
 )
-from .refcheck import missing_images
 from .render import (
     HAS_PYGMENTS,
     heading_lines,
-    inline_local_images,
-    page_html,
-    render_markdown,
     resolve_assets,
-    standalone_page_html,
 )
 from .sample import SAMPLE_DOC
-from .search import (
-    excerpt,
-    relative_label,
-    replace_in_folder,
-    search_folder,
-    undo_replace,
-    write_replace_plans,
-)
+from .search_panel import SearchPanel, TreeFilter
 from .session import (
     ScopedStore,
     SessionState,
@@ -202,11 +180,7 @@ from .session import (
 )
 from .settings_dialog import SettingsDialog
 from .shortcuts import load as load_shortcuts
-from .shortcuts import resolved as resolved_shortcuts
-from .shortcuts import save as save_shortcuts
-from .shortcuts_dialog import ShortcutsDialog
 from .themes import THEME_ORDER, THEMES, absolutize_css_urls, blended, build_qss, is_dark_color
-from .treeinfo import matches as tree_matches
 from .treeinfo import normalize_needle, relative_crumb
 from .typography import check_typography
 from .typography_dialog import TypographyDialog
@@ -217,7 +191,6 @@ KEY_UI_GEOMETRY = "ui/geometry"
 KEY_UI_SPLITTER = "ui/splitter"
 KEY_UI_SIDEBAR = "ui/sidebar"
 KEY_UI_PREVIEW = "ui/preview"
-KEY_SYNC_SCROLL = "ui/sync_scroll"
 KEY_RECENT_FILES = "files/recent"
 MAX_RECENT = 10
 KEY_RECENT_FOLDERS = "files/recent_folders"
@@ -225,44 +198,6 @@ MAX_RECENT_FOLDERS = 6
 KEY_RECENT_WORKSPACES = "files/recent_workspaces"
 MAX_RECENT_WORKSPACES = 10
 
-SHORTCUT_HELP = [
-    ("文件", [
-        ("新建文档", "Ctrl+N"), ("打开", "Ctrl+O"),
-        ("打开文件夹", "Ctrl+Shift+E"),
-        ("保存", "Ctrl+S"), ("另存为", "Ctrl+Shift+S"),
-        ("导出 PDF", "Ctrl+P"), ("退出", "Ctrl+Q"),
-    ]),
-    ("编辑", [
-        ("撤销 / 重做", "Ctrl+Z / Ctrl+Y"), ("全选", "Ctrl+A"),
-        ("查找", "Ctrl+F"), ("替换", "Ctrl+H"),
-        ("下一个 / 上一个", "F3 / Shift+F3"),
-    ]),
-    ("格式", [
-        ("加粗", "Ctrl+B"), ("斜体", "Ctrl+I"),
-        ("删除线", "Ctrl+Shift+X"), ("行内代码", "Ctrl+E"),
-        ("代码块", "Ctrl+Shift+C"), ("插入链接", "Ctrl+K"),
-        ("插入图片", "Ctrl+Shift+I"), ("插入表格", "Ctrl+Shift+T"),
-    ]),
-    ("段落", [
-        ("标题 1 / 2 / 3", "Ctrl+1 / 2 / 3"), ("正文", "Ctrl+0"),
-        ("引用", "Ctrl+Shift+Q"), ("无序列表", "Ctrl+Shift+U"),
-        ("有序列表", "Ctrl+Shift+O"),
-    ]),
-    ("视图", [
-        ("侧边栏（文件树 / 大纲）", "Ctrl+Shift+1"), ("显示预览", "Ctrl+Shift+2"),
-        ("在文件夹中搜索", "Ctrl+Shift+F"),
-        ("命令面板", "Ctrl+Shift+P"),
-        ("专注模式", "F8"),
-        ("放大 / 缩小", "Ctrl+= / Ctrl+-"), ("实际大小", "Ctrl+Shift+0"),
-        ("自动换行", "Alt+Z"),
-        ("下一套主题", "Ctrl+Shift+]"),
-        ("全屏", "F11"),
-        ("查找栏开关", "Ctrl+F"),
-    ]),
-    ("其他", [
-        ("设置", "Ctrl+,"), ("快捷键一览", "F1"), ("退出全屏 / 关闭查找", "Esc"),
-    ]),
-]
 
 
 def _make_settings() -> QSettings:
@@ -276,809 +211,7 @@ def _to_int(value, default=0):
         return default
 
 
-class _LineNumberArea(QWidget):
-    """编辑器左侧行号栏：自身不存状态，绘制全部交给编辑器。"""
-
-    def __init__(self, editor):
-        super().__init__(editor)
-        self._editor = editor
-
-    def sizeHint(self):                       # noqa: N802
-        return QSize(self._editor.line_number_area_width(), 0)
-
-    def paintEvent(self, event):               # noqa: N802
-        self._editor.paint_line_numbers(event)
-
-
-class _Editor(QPlainTextEdit):
-    """粘贴 / 拖入交给主窗口处理（图片落盘），另外处理列表回车续号与多行缩进。
-
-    canInsertFromMimeData / insertFromMimeData 是 C++ 侧的虚函数，
-    必须在类上重写才会被 Qt 调到；给实例挂属性是无效的。
-
-    行号栏用 viewportMargins 让出左侧一条，宽度随字号与总行数变化；
-    只用 QWidget 自绘，不改文档内容，所以不会被当成"未保存"。
-    """
-
-    def __init__(self, window, parent=None):
-        super().__init__(parent)
-        self._window = window
-        self._line_numbers = True
-        self._auto_pair = True
-        self._centered = False
-        self._gutter_bg = QColor("#f6f8fa")
-        self._gutter_line = QColor("#e5e7eb")
-        self._gutter_fg = QColor("#8b949e")
-        self._gutter_cur = QColor("#0969da")
-        self._line_band = QColor(9, 105, 218, 20)
-        self._gutter = _LineNumberArea(self)
-        self.blockCountChanged.connect(self._update_gutter_width)
-        self.updateRequest.connect(self._on_update_request)
-        self.cursorPositionChanged.connect(self._gutter.update)
-        self._update_gutter_width()
-
-    # ---- 行号栏
-    def line_number_area_width(self):
-        if not self._line_numbers:
-            return 0
-        digits = max(2, len(str(max(1, self.blockCount()))))
-        return 16 + self.fontMetrics().horizontalAdvance("0") * digits
-
-    def set_line_numbers_visible(self, on):
-        self._line_numbers = bool(on)
-        self._gutter.setVisible(self._line_numbers)
-        self._update_gutter_width()
-
-    def line_numbers_visible(self):
-        return self._line_numbers
-
-    def set_auto_pair(self, on):
-        self._auto_pair = bool(on)
-
-    def auto_pair_enabled(self):
-        return self._auto_pair
-
-    def line_band_color(self):
-        return QColor(self._line_band)
-
-    def apply_gutter_theme(self, theme):
-        """行号栏与当前行底色都从主题派生，换主题一起换。"""
-        self._gutter_bg = QColor(theme["panel"])
-        self._gutter_line = QColor(theme["line"])
-        self._gutter_fg = QColor(theme["sub"])
-        self._gutter_cur = QColor(theme["accent"])
-        self._line_band = QColor(theme["accent"])
-        self._line_band.setAlpha(26 if is_dark_color(theme["bg"]) else 20)
-        self._gutter.update()
-
-    def refresh_line_numbers(self):
-        self._update_gutter_width()
-
-    # ---- 居中书写（专注模式）
-    MAX_TEXT_WIDTH = 980     # 版心最宽多少像素，超过就两侧留白
-
-    def set_centered(self, on):
-        self._centered = bool(on)
-        self._update_gutter_width()
-
-    def is_centered(self):
-        return self._centered
-
-    def _text_insets(self):
-        """返回 (左, 右) 边距：行号栏在最左，居中时两侧再各加一段等宽留白。"""
-        gutter = self.line_number_area_width()
-        if not self._centered:
-            return gutter, 0
-        extra = max(0, (self.width() - gutter - self.MAX_TEXT_WIDTH) // 2)
-        return gutter + extra, extra
-
-    def _update_gutter_width(self, *_):
-        left, right = self._text_insets()
-        self.setViewportMargins(left, 0, right, 0)
-        self._place_gutter()
-
-    def _place_gutter(self):
-        cr = self.contentsRect()
-        width = self.line_number_area_width()
-        left, _ = self._text_insets()
-        self._gutter.setGeometry(
-            QRect(cr.left() + left - width, cr.top(), width, cr.height()))
-
-    def resizeEvent(self, event):              # noqa: N802
-        super().resizeEvent(event)
-        self._update_gutter_width()
-
-    def _on_update_request(self, rect, dy):
-        if self._line_numbers:
-            if dy:
-                self._gutter.scroll(0, dy)
-            else:
-                self._gutter.update(0, rect.y(), self._gutter.width(), rect.height())
-
-    def paint_line_numbers(self, event):
-        painter = QPainter(self._gutter)
-        painter.fillRect(event.rect(), self._gutter_bg)
-
-        block = self.firstVisibleBlock()
-        number = block.blockNumber()
-        offset = self.contentOffset()
-        top = self.blockBoundingGeometry(block).translated(offset).top()
-        bottom = top + self.blockBoundingRect(block).height()
-        cursor_block = self.textCursor().blockNumber()
-        metrics = self.fontMetrics()
-        painter.setFont(self.font())
-        text_width = self._gutter.width() - 16
-
-        while block.isValid() and top <= event.rect().bottom():
-            if block.isVisible() and bottom >= event.rect().top():
-                painter.setPen(self._gutter_cur if number == cursor_block
-                               else self._gutter_fg)
-                painter.drawText(0, int(top), text_width, int(metrics.height()),
-                                 Qt.AlignmentFlag.AlignRight, str(number + 1))
-            block = block.next()
-            top = bottom
-            bottom = top + self.blockBoundingRect(block).height()
-            number += 1
-
-        painter.setPen(self._gutter_line)
-        right = self._gutter.width() - 1
-        painter.drawLine(right, event.rect().top(), right, event.rect().bottom())
-
-    # ---- 排版
-    LINE_SPACING = 145       # 百分比行距。预览正文是 1.75，源码区取略紧的 1.45
-
-    def setPlainText(self, text):            # noqa: N802
-        super().setPlainText(text)
-        self.apply_line_spacing()
-        self.document().setModified(False)
-
-    def clear(self):                         # noqa: N802
-        # clear() 会重置文档格式，单独补一次行距，否则新建文档会回到 1.0 行距
-        super().clear()
-        self.apply_line_spacing()
-
-    def apply_line_spacing(self):
-        """统一行距：块格式重设一次，不改文本、不产生"未保存"。"""
-        fmt = QTextBlockFormat()
-        fmt.setLineHeight(
-            self.LINE_SPACING,
-            QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
-        cursor = QTextCursor(self.document())
-        cursor.select(QTextCursor.SelectionType.Document)
-        cursor.mergeBlockFormat(fmt)
-        cursor.clearSelection()
-        self.document().clearUndoRedoStacks()
-
-    # ---- 文本交互
-    def canInsertFromMimeData(self, source):        # noqa: N802 (Qt 命名)
-        return self._window._can_insert_mime(source)
-    def insertFromMimeData(self, source):           # noqa: N802
-        self._window._insert_mime(source)
-
-    def dragEnterEvent(self, event):               # noqa: N802
-        if self._window._doc_drop_paths(event.mimeData()):
-            event.acceptProposedAction()
-            return
-        super().dragEnterEvent(event)
-
-    def dropEvent(self, event):                    # noqa: N802
-        paths = self._window._doc_drop_paths(event.mimeData())
-        if paths:
-            event.acceptProposedAction()
-            self._window._open_dropped_docs(paths)
-            return
-        super().dropEvent(event)
-
-    def keyPressEvent(self, event):                # noqa: N802
-        key = event.key()
-        mods = event.modifiers()
-        # 只认"纯打字"：带 Ctrl / Alt 的组合键一律交给 Qt
-        plain = not (mods & (Qt.KeyboardModifier.ControlModifier
-                             | Qt.KeyboardModifier.AltModifier
-                             | Qt.KeyboardModifier.MetaModifier))
-        if self._auto_pair and plain:
-            cur = self.textCursor()
-            if key == Qt.Key.Key_Backspace:
-                if handle_backspace(cur):
-                    self.setTextCursor(cur)   # textCursor() 是副本，改完要还回去
-                    self.ensureCursorVisible()
-                    return
-            else:
-                text = event.text()
-                if text and text.isprintable() and handle_typing(cur, text):
-                    self.setTextCursor(cur)
-                    self.ensureCursorVisible()
-                    return
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (mods & Qt.KeyboardModifier.ShiftModifier):
-            if self._continue_list_or_quote():
-                return
-        if key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
-            cur = self.textCursor()
-            if key == Qt.Key.Key_Backtab or (mods & Qt.KeyboardModifier.ShiftModifier):
-                if self._indent_selected_lines(-4):
-                    return
-            elif cur.hasSelection():
-                # Qt 的 selectedText() 用 U+2029 分段，不能靠 "\n" 判断是否多行
-                if self._indent_selected_lines(4):
-                    return
-        super().keyPressEvent(event)
-
-    def _indent_selected_lines(self, spaces):
-        cur = self.textCursor()
-        start, end = cur.selectionStart(), cur.selectionEnd()
-        doc = self.document()
-        first_n = doc.findBlock(start).blockNumber()
-        last_n = doc.findBlock(max(start, end - 1)).blockNumber() if end > start else first_n
-        cur.beginEditBlock()
-        for n in range(first_n, last_n + 1):
-            b = doc.findBlockByNumber(n)
-            if not b.isValid():
-                continue
-            line = b.text()
-            new_line = " " * spaces + line if spaces > 0 else re.sub(
-                r"^ {1,%d}" % abs(spaces), "", line, count=1)
-            c = QTextCursor(doc)
-            c.setPosition(b.position(), QTextCursor.MoveMode.MoveAnchor)
-            c.setPosition(b.position() + len(line), QTextCursor.MoveMode.KeepAnchor)
-            c.insertText(new_line)
-        cur.endEditBlock()
-        return True
-
-    def _continue_list_or_quote(self):
-        cur = self.textCursor()
-        if cur.hasSelection():
-            return False
-        block = cur.block()
-        text = block.text()
-        m = re.match(r"^([ \t]*)(?:(>\s*)|([-*+]|\d+[.)])([ \t]+))(.*)$", text)
-        if not m:
-            return False
-        prefix_len = len(m.group(1)) + (
-            len(m.group(2)) if m.group(2) is not None
-            else len(m.group(3)) + len(m.group(4))
-        )
-        col = cur.positionInBlock()
-        if col < prefix_len:
-            return False
-        if m.group(5).strip() == "" and col == len(text):
-            # 空列表项 / 空引用回车：去掉前缀退出列表
-            edit = QTextCursor(block)
-            edit.setPosition(block.position())
-            edit.setPosition(block.position() + prefix_len,
-                             QTextCursor.MoveMode.KeepAnchor)
-            edit.insertText("")
-            return True
-
-        indent = m.group(1)
-        if m.group(2) is not None:
-            marker = m.group(2)
-            if not marker.endswith(" "):
-                marker += " "
-        else:
-            raw_marker, ws = m.group(3), m.group(4)
-            num = re.match(r"(\d+)([.)])", raw_marker)
-            marker = (f"{int(num.group(1)) + 1}{num.group(2)}" if num else raw_marker) + ws
-        tail = text[col:]
-        cur.setPosition(block.position() + len(text),
-                        QTextCursor.MoveMode.KeepAnchor)
-        cur.insertText("\n" + indent + marker + tail)
-        if tail:
-            cur.movePosition(QTextCursor.MoveOperation.Left,
-                             QTextCursor.MoveMode.MoveAnchor, len(tail))
-        self.setTextCursor(cur)
-        return True
-
-
-_DOC_SUFFIXES = (".md", ".markdown", ".mdown", ".txt")
-
-
-def build_find_regex(needle, case_sensitive=False, whole_word=False, use_regex=False):
-    """按查找开关构建 QRegularExpression；表达式为空或无效返回 None。"""
-    if not needle:
-        return None
-    pattern = needle if use_regex else re.escape(needle)
-    if whole_word and not use_regex:
-        pattern = r"(?<!\w)" + pattern + r"(?!\w)"
-    opts = QRegularExpression.PatternOption.NoPatternOption
-    if not case_sensitive:
-        opts |= QRegularExpression.PatternOption.CaseInsensitiveOption
-    rx = QRegularExpression(pattern, opts)
-    return rx if rx.isValid() else None
-
-
-def expand_replacement(replacement, groups):
-    """把替换文本里的 \\1..\\9 换成捕获组内容；组号越界时保留原样。"""
-    def sub(match):
-        idx = int(match.group(1))
-        return groups[idx] if idx < len(groups) else match.group(0)
-    return re.sub(r"\\(\d)", sub, replacement)
-
-
-def _checked(obj, name):
-    box = getattr(obj, name, None)
-    return bool(box is not None and box.isChecked())
-
-
-def regex_from_controls(obj):
-    """按查找栏控件状态构建正则；表达式为空或非法返回 None。"""
-    return build_find_regex(
-        obj.find_edit.text(),
-        case_sensitive=_checked(obj, "case_box"),
-        whole_word=_checked(obj, "whole_box"),
-        use_regex=_checked(obj, "regex_box"),
-    )
-
-
-def replacement_for(rx, matched_text, repl, use_regex):
-    """正则模式下展开 \\1 分组引用，普通模式下原样返回。"""
-    if not use_regex:
-        return repl
-    m = rx.match(matched_text)
-    groups = m.capturedTexts() if m.hasMatch() else []
-    return expand_replacement(repl, groups)
-
-
-def selection_is_full_match(cur, rx):
-    """当前选区是否正好是正则的一次完整匹配。"""
-    if not cur.hasSelection():
-        return False
-    sel = cur.selectedText().replace("\u2029", "\n")
-    m = rx.match(sel)
-    return bool(m.hasMatch() and m.capturedStart() == 0
-                and m.capturedEnd() == len(sel))
-
-
-def classify_preview_link(scheme, has_fragment, is_local_file, link_clicked, local_path):
-    """分类预览页里的链接点击，返回 (动作, 目标)。
-
-    动作：allow（放行加载）/ anchor（页内锚点滚动）/ external（系统浏览器打开）/
-    open_local（用系统程序打开本地文件）/ open_doc（编辑器内打开文档）/ block（拦截）。
-    外链优先于页内锚点判断，否则带 #section 的 http(s) 链接会被当成页内锚点吞掉。
-    """
-    if not link_clicked:
-        # setHtml / 内部重载只可能来自本地或空白页，其余一律拦截
-        return ("allow", "") if scheme in ("", "about", "data", "file") else ("block", "")
-    if scheme in ("http", "https"):
-        return ("external", "")
-    if has_fragment:
-        return ("anchor", "")
-    if is_local_file or scheme == "file":
-        if local_path and Path(local_path).suffix.lower() in _DOC_SUFFIXES:
-            if Path(local_path).is_file():
-                return ("open_doc", local_path)
-            return ("block", "")
-        return ("open_local", "")
-    return ("block", "")
-
-
-class _PreviewPage(QWebEnginePage):
-    """拦截预览页导航：页内锚点平滑滚动、外链交给浏览器、md 链接交给编辑器。"""
-
-    def __init__(self, owner, parent=None):
-        super().__init__(parent)
-        self._owner = owner
-
-    def createWindow(self, _window_type):           # noqa: N802
-        return None                                 # 禁止 window.open / target=_blank 弹窗
-
-    def javaScriptConsoleMessage(self, level, message, line, source):  # noqa: N802
-        # 预览页滚动时用 console.log 上报比例，用于反向同步到编辑器
-        if message and message.startswith("__nib_scroll:"):
-            try:
-                ratio = float(message.split(":", 1)[1])
-            except ValueError:
-                return
-            self._owner._on_preview_scrolled(ratio)
-            return
-        # 预览里点了某段文字：按锚点或文字把源码定位到对应行
-        if message and message.startswith("__nib_goto:"):
-            try:
-                payload = json.loads(message.split(":", 1)[1])
-            except (ValueError, TypeError):
-                return
-            self._owner._on_preview_goto(payload)
-            return
-        # 预览里点了任务复选框：回写源码里的 [ ] / [x]
-        if message and message.startswith("__nib_task:"):
-            try:
-                payload = json.loads(message.split(":", 1)[1])
-            except (ValueError, TypeError):
-                return
-            self._owner._on_preview_task(payload)
-            return
-        super().javaScriptConsoleMessage(level, message, line, source)
-
-    def acceptNavigationRequest(self, url, nav_type, is_main_frame):
-        if not is_main_frame:
-            return True
-        link_clicked = nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked
-        action, target = classify_preview_link(
-            url.scheme(), url.hasFragment(), url.isLocalFile(), link_clicked, url.toLocalFile())
-        if action == "allow":
-            return True
-        if action == "anchor":
-            js = ("(function(){var el=document.getElementById(%s);"
-                  "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});"
-                  "return true;}return false;})()" % json.dumps(url.fragment()))
-            self._owner.preview.page().runJavaScript(js)
-        elif action == "external":
-            QDesktopServices.openUrl(url)
-        elif action == "open_local":
-            QDesktopServices.openUrl(url)
-        elif action == "open_doc":
-            self._owner.load_path(target)
-        return False
-
-
-class _TreeFilter(QSortFilterProxyModel):
-    """按文件名筛选；留空的目录不占用树的位置。"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._needle = ""
-        # 递归过滤：父目录只要有一个后代命中就留下，空目录不再挂在树上
-        self.setRecursiveFilteringEnabled(True)
-
-    @property
-    def needle(self):
-        return self._needle
-
-    def set_needle(self, text):
-        needle = normalize_needle(text)
-        if needle != self._needle:
-            self._needle = needle
-            self.invalidateFilter()
-
-    def filterAcceptsRow(self, row, parent):
-        if not self._needle:
-            return True
-        model = self.sourceModel()
-        idx = model.index(row, 0, parent)
-        if not idx.isValid():
-            return False
-        # 目录和文件同一口径：名字命中就留；目录里还有命中项时由递归过滤兜住
-        return tree_matches(model.fileName(idx), self._needle)
-
-
-class _SearchWorker(QObject):
-    finished = pyqtSignal(object, object)
-
-    def __init__(self, root, query, case_sensitive, whole_word, regex,
-                 cancel_event):
-        super().__init__()
-        self._root = root
-        self._query = query
-        self._case_sensitive = case_sensitive
-        self._whole_word = whole_word
-        self._regex = regex
-        self._cancel_event = cancel_event
-
-    def search(self):
-        try:
-            res = search_folder(
-                self._root, self._query, self._case_sensitive,
-                self._whole_word, self._regex,
-                cancel=self._cancel_event.is_set)
-            self.finished.emit(res, None)
-        except Exception as e:
-            self.finished.emit(None, e)
-
-
-class _SearchPanel(QWidget):
-    """侧栏第三页：在打开的文件夹里全文搜索，点结果跳到对应行。"""
-
-    DEBOUNCE_MS = 320
-
-    def __init__(self, owner, parent=None):
-        super().__init__(parent)
-        self._owner = owner
-        self._result = None
-        self._generation = 0
-        self._cancel_event = None
-        self._thread = None
-        self._undo_plans = []
-
-        box = QVBoxLayout(self)
-        box.setContentsMargins(8, 8, 8, 6)
-        box.setSpacing(6)
-
-        self.edit = QLineEdit()
-        self.edit.setPlaceholderText("在文件夹中搜索…")
-        self.edit.setClearButtonEnabled(True)
-        self.edit.returnPressed.connect(self.run_search)
-        self.edit.textChanged.connect(self._on_text_changed)
-        box.addWidget(self.edit)
-
-        opts = QHBoxLayout()
-        opts.setSpacing(4)
-
-        def opt(text, tip):
-            b = QToolButton()
-            b.setObjectName("searchOpt")
-            b.setText(text)
-            b.setToolTip(tip)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setMinimumWidth(34)
-            b.toggled.connect(self._on_option_changed)
-            opts.addWidget(b)
-            return b
-
-        self.case_box = opt("Aa", "区分大小写")
-        self.whole_box = opt("全词", "全词匹配（只对英文单词生效，中文按原文匹配）")
-        self.regex_box = opt("正则", "按正则表达式匹配；替换模板里可以用 \\1 引用分组")
-        self.regex_box.toggled.connect(
-            lambda on: self.whole_box.setEnabled(not on))
-        opts.addStretch(1)
-        box.addLayout(opts)
-
-        repl_row = QHBoxLayout()
-        repl_row.setSpacing(6)
-        self.replace_edit = QLineEdit()
-        self.replace_edit.setPlaceholderText("替换为…（留空即删除）")
-        self.replace_edit.setClearButtonEnabled(True)
-        self.replace_edit.returnPressed.connect(self.replace_all)
-        repl_row.addWidget(self.replace_edit, 1)
-        self.replace_btn = QToolButton()
-        self.replace_btn.setObjectName("searchOpt")
-        self.replace_btn.setText("替换全部")
-        self.replace_btn.setToolTip("在整个文件夹里替换（先给预览，确认后才写文件）")
-        self.replace_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.replace_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.replace_btn.clicked.connect(self.replace_all)
-        repl_row.addWidget(self.replace_btn)
-        self.undo_btn = QToolButton()
-        self.undo_btn.setObjectName("searchOpt")
-        self.undo_btn.setText("撤销")
-        self.undo_btn.setToolTip("撤销上一次文件夹替换，把原文写回去")
-        self.undo_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.undo_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.undo_btn.clicked.connect(self.undo_last_replace)
-        self.undo_btn.setVisible(False)
-        repl_row.addWidget(self.undo_btn)
-        box.addLayout(repl_row)
-
-        hint_row = QHBoxLayout()
-        hint_row.setContentsMargins(0, 0, 0, 0)
-        hint_row.setSpacing(6)
-        self.hint = QLabel("输入关键词，回车搜索整个文件夹")
-        self.hint.setObjectName("searchHint")
-        self.hint.setWordWrap(True)
-        hint_row.addWidget(self.hint, 1)
-        self.cancel_btn = QToolButton()
-        self.cancel_btn.setText("取消")
-        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.cancel_btn.setVisible(False)
-        self.cancel_btn.clicked.connect(self.cancel_search)
-        hint_row.addWidget(self.cancel_btn)
-        box.addLayout(hint_row)
-
-        self.tree = QTreeWidget()
-        self.tree.setObjectName("searchTree")
-        self.tree.setHeaderHidden(True)
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setIndentation(12)
-        self.tree.setUniformRowHeights(True)
-        self.tree.itemClicked.connect(self._on_item_clicked)
-        self.tree.itemActivated.connect(self._on_item_clicked)
-        box.addWidget(self.tree, 1)
-
-        self.timer = QTimer(self)
-        self.timer.setSingleShot(True)
-        self.timer.setInterval(self.DEBOUNCE_MS)
-        self.timer.timeout.connect(self.run_search)
-
-    # ------------------------------------------------------------ 触发
-    def _on_text_changed(self, _text):
-        self.timer.start()
-
-    def _on_option_changed(self, _state):
-        if self.edit.text().strip():
-            self.timer.start()
-
-    def focus_input(self):
-        self.edit.setFocus()
-        self.edit.selectAll()
-
-    def on_folder_changed(self):
-        """切文件夹后旧结果全部作废，别让人点进别的目录。"""
-        self.timer.stop()
-        self.cancel_search()
-        self.tree.clear()
-        self._result = None
-        root = getattr(self._owner, "folder_root", None)
-        if root:
-            self.hint.setText(f"在「{root.name}」里搜索")
-        else:
-            self.hint.setText("先打开一个文件夹，再搜索")
-
-    def _query(self):
-        return self.edit.text().strip()
-
-    def run_search(self):
-        self.timer.stop()
-        query = self._query()
-        self.cancel_search()
-        self.tree.clear()
-        self._result = None
-        if not query:
-            self.on_folder_changed()
-            return
-        root = getattr(self._owner, "folder_root", None)
-        if not root:
-            self.hint.setText("先打开一个文件夹（文件 → 打开文件夹…），再搜索")
-            return
-        self._generation += 1
-        generation = self._generation
-        from threading import Event
-        cancel_event = Event()
-        self._cancel_event = cancel_event
-        thread = QThread(self)
-        worker = _SearchWorker(
-            root, query, self.case_box.isChecked(),
-            self.whole_box.isChecked(), self.regex_box.isChecked(),
-            cancel_event)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.search)
-        worker.finished.connect(
-            lambda res, error, g=generation, r=root:
-            self._search_finished(g, res, error, r))
-        worker.finished.connect(lambda *_: thread.quit())
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        self._thread = thread
-        self.hint.setText("正在搜索…")
-        self.cancel_btn.setVisible(True)
-        thread.start()
-
-    def cancel_search(self):
-        was_running = self._thread is not None
-        self._generation += 1
-        if self._cancel_event is not None:
-            self._cancel_event.set()
-        self._cancel_event = None
-        self._thread = None
-        self.cancel_btn.setVisible(False)
-        if was_running:
-            self.hint.setText("已取消搜索")
-
-    def _search_finished(self, generation, res, error, root):
-        if generation != self._generation:
-            return
-        self._thread = None
-        self._cancel_event = None
-        self.cancel_btn.setVisible(False)
-        if error is not None:
-            self.hint.setText(str(error))
-            return
-        self._result = res
-        self._fill(res, root)
-
-    # ------------------------------------------------------------ 替换
-    def _replace_scope(self):
-        """校验「替换」的前提条件，返回 (root, query) 或 None。"""
-        query = self._query()
-        if not query:
-            self.hint.setText("先输入要搜索的内容")
-            self.edit.setFocus()
-            return None
-        root = getattr(self._owner, "folder_root", None)
-        if not root:
-            self.hint.setText("先打开一个文件夹（文件 → 打开文件夹…），再替换")
-            return None
-        return root, query
-
-    def replace_all(self):
-        scope = self._replace_scope()
-        if scope is None:
-            return
-        root, query = scope
-        replacement = self.replace_edit.text()
-        try:
-            plan = replace_in_folder(
-                root, query, replacement,
-                case_sensitive=self.case_box.isChecked(),
-                whole_word=self.whole_box.isChecked(),
-                regex=self.regex_box.isChecked())
-        except ValueError as e:
-            self.hint.setText(str(e))
-            return
-        if not plan.plans:
-            extra = f"（{len(plan.errors)} 个文件读取或替换失败）" if plan.errors else ""
-            self.hint.setText(f"没有可替换的「{query}」（已扫描 {plan.files_scanned} 个文件）{extra}")
-            return
-
-        preview = "\n".join(
-            f"· {relative_label(p.path, root)}（{p.count} 处）" for p in plan.plans[:8])
-        if len(plan.plans) > 8:
-            preview += f"\n… 另有 {len(plan.plans) - 8} 个文件"
-        if plan.truncated:
-            preview += "\n（文件数已达上限，只列前 200 个）"
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("替换全部")
-        box.setText(f"将在 {len(plan.plans)} 个文件里替换 {plan.total} 处，是否继续？")
-        box.setInformativeText("替换前会把原文留在内存里，写完可用「撤销」一键还原。")
-        box.setDetailedText(preview)
-        yes = box.addButton("替换", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(yes)
-        box.exec()
-        if box.clickedButton() is not yes:
-            return
-
-        try:
-            written = write_replace_plans(plan.plans)
-        except Exception as e:
-            self.hint.setText(f"替换失败：{e}")
-            QMessageBox.warning(self, "替换失败", str(e))
-            return
-        self._undo_plans = written
-        self.undo_btn.setVisible(True)
-        total = sum(p.count for p in written)
-        self._owner.statusBar().showMessage(
-            f"已替换 {total} 处 · {len(written)} 个文件，可用「撤销」还原", 8000)
-        self.run_search()
-
-    def undo_last_replace(self):
-        plans, self._undo_plans = self._undo_plans, []
-        if not plans:
-            return
-        try:
-            restored = undo_replace(plans)
-        except Exception as e:
-            self._undo_plans = plans
-            QMessageBox.warning(self, "撤销失败", str(e))
-            return
-        self.undo_btn.setVisible(False)
-        self._owner.statusBar().showMessage(f"已撤销替换，恢复 {restored} 个文件", 6000)
-        self.run_search()
-
-    # ------------------------------------------------------------ 结果
-    def _fill(self, res, root):
-        scanned = res.files_scanned
-        if not res.hits:
-            self.hint.setText(f"没有找到「{self._query()}」（已扫描 {scanned} 个文件）")
-            return
-        files = len({h.path for h in res.hits})
-        summary = f"{len(res.hits)} 处命中 · {files} 个文件"
-        if res.truncated:
-            summary += " · 结果已截断"
-        if res.files_skipped:
-            summary += f" · 跳过 {res.files_skipped} 个非文本文件"
-        self.hint.setText(summary)
-
-        groups = {}
-        for hit in res.hits:
-            groups.setdefault(hit.path, []).append(hit)
-
-        for path, hits in groups.items():
-            head = QTreeWidgetItem([f"{relative_label(path, root)}  ·  {len(hits)}"])
-            head.setToolTip(0, path)
-            font = head.font(0)
-            font.setBold(True)
-            head.setFont(0, font)
-            head.setData(0, Qt.ItemDataRole.UserRole, None)
-            self.tree.addTopLevelItem(head)
-            head.setExpanded(True)          # 插入之后再展开，否则会被收起
-            for hit in hits:
-                child = QTreeWidgetItem([f"{hit.line}:{hit.column}  " + excerpt(hit)])
-                child.setToolTip(0, hit.text.strip())
-                child.setData(0, Qt.ItemDataRole.UserRole,
-                              (hit.path, hit.line, hit.column, hit.end - hit.start))
-                head.addChild(child)
-
-    def _on_item_clicked(self, item, _column=0):
-        data = item.data(0, Qt.ItemDataRole.UserRole)
-        if not data:
-            item.setExpanded(not item.isExpanded())
-            return
-        path, line, column, length = data
-        self._owner.open_search_hit(path, line, column, length)
-
-
-class NibmarkWindow(QMainWindow):
+class NibmarkWindow(FormatMixin, ExportMixin, PreviewMixin, QMainWindow):
     def __init__(self, restore_session=True, session_scope="main"):
         super().__init__()
         self.setWindowTitle(APP_NAME)
@@ -1236,7 +369,7 @@ class NibmarkWindow(QMainWindow):
 
     # ------------------------------------------------------------ 构建
     def _build_ui(self):
-        self.editor = _Editor(self)
+        self.editor = Editor(self)
         self.editor.setObjectName("editor")
         self.editor.setFrameShape(QFrame.Shape.NoFrame)
         self._apply_editor_font()
@@ -1372,7 +505,7 @@ class NibmarkWindow(QMainWindow):
         self.fs_model.setNameFilters(["*.md", "*.markdown", "*.mdown", "*.txt"])
         self.fs_model.setNameFilterDisables(False)   # False = 隐藏不匹配项
         self.fs_model.directoryLoaded.connect(self._on_tree_dir_loaded)
-        self.tree_proxy = _TreeFilter(self.file_tree)
+        self.tree_proxy = TreeFilter(self.file_tree)
         self.tree_proxy.setSourceModel(self.fs_model)
         self.file_tree.setModel(self.tree_proxy)
         self.file_tree.doubleClicked.connect(self.on_tree_activated)
@@ -1512,7 +645,7 @@ class NibmarkWindow(QMainWindow):
         self.outline.currentRowChanged.connect(self._on_outline_row_changed)
 
         # 页 2：文件夹全文搜索
-        self.search_panel = _SearchPanel(self)
+        self.search_panel = SearchPanel(self)
 
         self.side_stack.addWidget(files_page)
         self.side_stack.addWidget(self.outline)
@@ -1524,7 +657,7 @@ class NibmarkWindow(QMainWindow):
         left.setMaximumWidth(340)
 
         self.preview = QWebEngineView()
-        self.preview.setPage(_PreviewPage(self, self.preview))
+        self.preview.setPage(PreviewPage(self, self.preview))
         page = self.preview.page()
         try:
             s = page.settings()
@@ -1591,242 +724,17 @@ class NibmarkWindow(QMainWindow):
         self._update_cursor_status()
         self._refresh_save_state()
 
-    def _act(self, menu, text, slot, shortcut=None, checkable=False, checked=False):
-        act = QAction(text, self)
-        if shortcut:
-            act.setShortcut(QKeySequence(shortcut))
-            act.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
-        act.setCheckable(checkable)
-        act.setChecked(checked)
-        if slot is not None:
-            act.triggered.connect(slot)
-        menu.addAction(act)
-        self._register_command(act, text, slot, shortcut)
-        return act
-
-    def _register_command(self, act, text, slot, shortcut):
-        """把带键位的动作记进命令表，供「自定义快捷键」列举与改写。
-
-        命令 id 用槽函数名，同名的只留第一条（重复菜单项不会互相盖掉键位）。
-        """
-        if not shortcut or slot is None:
-            return
-        cid = getattr(slot, "__name__", "")
-        if not cid or cid in self._command_actions:
-            return
-        default = QKeySequence(shortcut).toString(
-            QKeySequence.SequenceFormat.PortableText)
-        self._command_actions[cid] = act
-        self._command_labels[cid] = text
-        self._command_defaults[cid] = default
-
+    # ------------------------------------------------------------ 菜单栏
     def _build_menubar(self):
-        mb = self.menuBar()
-        mb.setNativeMenuBar(False)          # 用 Qt 自绘，深色主题才生效
+        """菜单栏与快捷键注册表都在 menus.MenuBuilder 里，这里只转一手。"""
+        self._menus = MenuBuilder(self)
+        self._menus.build_menubar()
 
-        # ---- 文件 ----
-        m = mb.addMenu("文件(&F)")
-        self._act(m, "新建", self.new_file, "Ctrl+N")
-        self._act(m, "新窗口", self.new_window)
-        self._act(m, "新建文件夹…", self.new_folder)
-        self._act(m, "打开…", self.open_file, "Ctrl+O")
-        self._act(m, "打开文件夹…", self.open_folder, "Ctrl+Shift+E")
-        self.workspace_menu = m.addMenu("工作区")
-        self._rebuild_workspace_menu()
-        self._refresh_workspace_tree()
-        self.recent_menu = m.addMenu("最近打开")
-        self._rebuild_recent_menu()
-        m.addSeparator()
-        self._act(m, "保存", self.save_file, "Ctrl+S")
-        self._act(m, "另存为…", self.save_as_file, "Ctrl+Shift+S")
-        m.addSeparator()
-        self._act(m, "导出 PDF…", self.export_pdf, "Ctrl+P")
-        self._act(m, "导出 HTML…", self.export_html)
-        self._act(m, "导出 Word…", self.export_word)
-        m.addSeparator()
-        self._act(m, "打开主题文件夹", self.open_theme_folder)
-        m.addSeparator()
-        self._act(m, "设置…", self.open_settings, "Ctrl+,")
-        self._act(m, "导出设置…", self.export_settings_file)
-        self._act(m, "导入设置…", self.import_settings_file)
-        m.addSeparator()
-        self._act(m, "版本历史…", self.open_history)
-        m.addSeparator()
-        self._act(m, "退出", self.close, "Ctrl+Q")
-
-        # ---- 编辑 ----
-        m = mb.addMenu("编辑(&E)")
-        self._act(m, "撤销", self.editor.undo, "Ctrl+Z")
-        self._act(m, "重做", self.editor.redo, "Ctrl+Y")
-        m.addSeparator()
-        self._act(m, "剪切", self.editor.cut, "Ctrl+X")
-        self._act(m, "复制", self.editor.copy, "Ctrl+C")
-        self._act(m, "粘贴", self.editor.paste, "Ctrl+V")
-        self._act(m, "全选", self.editor.selectAll, "Ctrl+A")
-        m.addSeparator()
-        self._act(m, "查找", self.open_find, "Ctrl+F")
-        self._act(m, "替换", self.open_find_replace, "Ctrl+H")
-        # 查找栏提示里写的是 Ctrl+G，两个键都接上
-        act = self._act(m, "查找下一个", self.find_next, "F3")
-        act.setShortcuts([QKeySequence("F3"), QKeySequence("Ctrl+G")])
-        act = self._act(m, "查找上一个", self.find_prev, "Shift+F3")
-        act.setShortcuts([QKeySequence("Shift+F3"), QKeySequence("Ctrl+Shift+G")])
-        m.addSeparator()
-        self._act(m, "在文件夹中搜索", self.open_search, "Ctrl+Shift+F")
-        m.addSeparator()
-        self._act(m, "中文排版检查", self.open_typography_check, "F7")
-
-        # ---- 格式 ----
-        m = mb.addMenu("格式(&O)")
-        self._act(m, "加粗", self.fmt_bold, "Ctrl+B")
-        self._act(m, "斜体", self.fmt_italic, "Ctrl+I")
-        self._act(m, "删除线", self.fmt_strike, "Ctrl+Shift+X")
-        m.addSeparator()
-        self._act(m, "行内代码", self.fmt_inline_code, "Ctrl+E")
-        self._act(m, "代码块", self.fmt_code_block, "Ctrl+Shift+C")
-        m.addSeparator()
-        self._act(m, "插入链接", self.fmt_link, "Ctrl+K")
-        self._act(m, "插入图片", self.fmt_image, "Ctrl+Shift+I")
-        self._act(m, "插入表格", self.fmt_table, "Ctrl+Shift+T")
-
-        # ---- 段落 ----
-        m = mb.addMenu("段落(&P)")
-        self._act(m, "标题 1", self.fmt_h1, "Ctrl+1")
-        self._act(m, "标题 2", self.fmt_h2, "Ctrl+2")
-        self._act(m, "标题 3", self.fmt_h3, "Ctrl+3")
-        self._act(m, "正文", self.fmt_paragraph, "Ctrl+0")
-        m.addSeparator()
-        self._act(m, "引用", self.fmt_quote, "Ctrl+Shift+Q")
-        self._act(m, "无序列表", self.fmt_list, "Ctrl+Shift+U")
-        self._act(m, "有序列表", self.fmt_ordered_list, "Ctrl+Shift+O")
-
-        # ---- 视图 ----
-        m = mb.addMenu("视图(&V)")
-        self._act(m, "命令面板", self.open_command_palette, "Ctrl+Shift+P")
-        m.addSeparator()
-        self.act_outline = self._act(m, "侧边栏", self.toggle_outline,
-                                     "Ctrl+Shift+1", checkable=True, checked=True)
-        self.act_preview = self._act(m, "预览", self.toggle_preview,
-                                     "Ctrl+Shift+2", checkable=True, checked=True)
-        self.act_toolbar = self._act(m, "格式工具条", self.toggle_format_bar,
-                                     checkable=True, checked=self.format_bar_visible)
-        self.act_sync_scroll = self._act(m, "同步滚动", self.toggle_sync_scroll,
-                                         checkable=True, checked=self.sync_scroll)
-        m.addSeparator()
-        self.theme_menu = m.addMenu("主题")
-        self._rebuild_theme_menu()
-        self._act(m, "下一套主题", self.next_theme, "Ctrl+Shift+]")
-        self._act(m, "重新加载主题", self.refresh_themes)
-        m.addSeparator()
-        self.act_line_numbers = self._act(m, "行号与当前行", self.toggle_line_numbers,
-                                          checkable=True, checked=self.line_numbers)
-        self.act_wrap = self._act(m, "自动换行", self.toggle_word_wrap, "Alt+Z",
-                                  checkable=True, checked=self.word_wrap)
-        self.act_auto_pair = self._act(m, "括号自动配对", self.toggle_auto_pair,
-                                       checkable=True, checked=self.auto_pair)
-        zoom_in = self._act(m, "放大", self.zoom_in, "Ctrl+=")
-        zoom_in.setShortcuts([
-            QKeySequence("Ctrl+="),
-            QKeySequence(Qt.Key.Key_Plus | Qt.KeyboardModifier.ControlModifier),
-        ])
-        self._act(m, "缩小", self.zoom_out, "Ctrl+-")
-        self._act(m, "实际大小", self.zoom_reset, "Ctrl+Shift+0")
-        m.addSeparator()
-        self.act_focus = self._act(m, "专注模式", self.toggle_focus_mode,
-                                   "F8", checkable=True)
-        self.act_fullscreen = self._act(m, "全屏", self.toggle_fullscreen,
-                                        "F11", checkable=True)
-        self._act(m, "重置布局", self.reset_layout)
-
-        # ---- 帮助 ----
-        m = mb.addMenu("帮助(&H)")
-        self._act(m, "快捷键一览", self.show_shortcuts, "F1")
-        self._act(m, "自定义快捷键…", self.open_shortcut_editor)
-        self._act(m, "开源组件与许可", self.show_third_party_notices)
-        self._act(m, "获取源码（GPLv3 要求）", self.open_source_home)
-        self._act(m, "打开日志目录", self.open_log_folder)
-        self._act(m, "关于 Nibmark", self.show_about)
-
-        # ---- 菜单栏右侧：布局开关 + 主题下拉 ----
-        corner = QWidget()
-        ch = QHBoxLayout(corner)
-        ch.setContentsMargins(0, 2, 8, 2)
-        ch.setSpacing(2)
-
-        for attr, text, tip, slot in (
-            ("btn_outline", "侧栏", "显示/隐藏左侧栏（文件树 + 大纲，Ctrl+Shift+1）",
-             self.toggle_outline),
-            ("btn_preview", "预览", "显示/隐藏预览（Ctrl+Shift+2）", self.toggle_preview),
-        ):
-            b = QToolButton()
-            b.setObjectName("cornerButton")
-            b.setText(text)
-            b.setToolTip(tip)
-            b.setCheckable(True)
-            b.setChecked(True)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(slot)
-            ch.addWidget(b)
-            setattr(self, attr, b)
-
-        ch.addSpacing(8)
-        self.theme_combo = QComboBox()
-        self.theme_combo.setToolTip("切换主题")
-        self.rebuild_theme_combo()
-        self.theme_combo.currentIndexChanged.connect(self.on_theme_changed)
-        ch.addWidget(self.theme_combo)
-
-        mb.setCornerWidget(corner, Qt.Corner.TopRightCorner)
-        self.apply_shortcuts()          # 菜单建完后统一套用户改过的键位
-
-    # ------------------------------------------------------------ 快捷键
     def apply_shortcuts(self):
-        """把「默认 + 用户覆盖」算出来的键位套到动作上。
-
-        没被改过的命令一律不动，multi-shortcut 的备用键（查找的 F3 / Ctrl+G）
-        才能留住；被改过又改回去的命令，按第一次应用时记下的原始键位还原。
-        """
-        mapping = resolved_shortcuts(self._command_defaults, self.shortcut_overrides)
-        originals = getattr(self, "_shortcut_originals", None)
-        if originals is None:
-            originals = {}
-            self._shortcut_originals = originals
-        for cid, act in self._command_actions.items():
-            originals.setdefault(cid, [s.toString() for s in act.shortcuts()])
-        touched = set(self.shortcut_overrides) | set(getattr(self, "_shortcut_touched", ()))
-        for cid in touched:
-            act = self._command_actions.get(cid)
-            if act is None:
-                continue
-            if cid in self.shortcut_overrides:
-                seq = mapping.get(cid) or ""
-                act.setShortcuts([QKeySequence(seq)] if seq else [])
-            else:
-                keep = [QKeySequence(s) for s in originals.get(cid, ()) if s]
-                act.setShortcuts(keep)
-        self._shortcut_touched = set(self.shortcut_overrides)
-        self._shortcut_mapping = mapping
+        self._menus.apply_shortcuts()
 
     def open_shortcut_editor(self):
-        rows = []
-        mapping = getattr(self, "_shortcut_mapping", None) or resolved_shortcuts(
-            self._command_defaults, self.shortcut_overrides)
-        for cid in self._command_defaults:      # 按菜单建立顺序列，位置稳定
-            rows.append((cid, self._command_labels.get(cid, cid),
-                         self._command_defaults[cid], mapping.get(cid, "")))
-        if not rows:
-            self.statusBar().showMessage("这个版本没有可自定义的键位", 3000)
-            return
-        dlg = ShortcutsDialog(self, rows)
-        if not dlg.exec():
-            return
-        self.shortcut_overrides = dlg.mapping()
-        save_shortcuts(self.settings, self.shortcut_overrides)
-        self.apply_shortcuts()
-        changed = len(self.shortcut_overrides)
-        tip = f"已保存 {changed} 条自定义键位" if changed else "已全部恢复默认键位"
-        clash = dlg.conflicts_text()
-        self.statusBar().showMessage(tip + ("；注意：" + clash if clash else ""), 5000)
+        self._menus.open_shortcut_editor()
 
     def _build_toolbar(self):
         """菜单栏下的格式工具条：按钮不抢焦点，点完能接着打字。"""
@@ -2987,239 +1895,6 @@ class NibmarkWindow(QMainWindow):
             self._band_color = editor.line_band_color()
             self._refresh_extra_selections()
 
-    # ------------------------------------------------------------ 渲染
-    def on_contents_change(self, position, chars_removed, chars_added):
-        """真实文本改动才标脏、才触发预览重排；纯格式刷新（高亮）直接忽略。"""
-        if self._loading_tab or (not chars_removed and not chars_added):
-            return
-        self._set_dirty(True)
-        self.render_timer.start()
-        if self.find_bar.isVisible() and self.find_edit.text():
-            QTimer.singleShot(0, self.highlight_matches)
-
-    def current_text(self):
-        return self.editor.toPlainText()
-
-    def render_now(self, force=False):
-        self.render_timer.stop()
-        if force:
-            self._force_reload = True
-        self.render_preview()
-
-    def highlight_css_for(self, name):
-        stem = name.split(":", 1)[1] if name.startswith("custom:") else name
-        if stem in self.highlight_css:
-            return self.highlight_css[stem]
-        return self.highlight_css.get("default", "")
-
-    def _page_signature(self):
-        """主题 / 自定义主题内容 / 基址 / 代码配色 / 预览宽度 —— 变化都要整页重载。"""
-        return (self.theme_name, self._base_url().toString(),
-                self.current_theme().get("css_content", ""),
-                self.highlight_css_for(self.theme_name),
-                self.preview_width)
-
-    def render_preview(self):
-        text = self.current_text()
-        sig = self._page_signature()
-        if (self._page_ready and not self._force_reload
-                and text == self._last_text and sig == self._last_sig):
-            return
-        self._force_reload = False
-
-        body, toc = render_markdown(text)
-        self._last_text, self._last_sig = text, sig
-        self._refresh_outline(toc)
-        self._refresh_status(text)
-
-        if self._page_ready and sig == self._page_sig:
-            # 增量：只换 <article> 的内容，KaTeX / Mermaid 脚本不再重新加载
-            js = "window.__nib ? window.__nib.update(%s) : false" % json.dumps(body)
-            self.preview.page().runJavaScript(js, self._on_incremental)
-            return
-
-        self._page_sig = sig
-        self._page_ready = False
-        self._pending_html = page_html(
-            body, self.current_theme(), self.assets,
-            self.highlight_css_for(self.theme_name),
-            content_width=self.preview_width)
-        self._reload_page()
-
-    def _on_incremental(self, ok):
-        if ok:
-            self._after_render()
-            return
-        # 页面没就绪或脚本报错：退回整页重载
-        self._page_ready = False
-        self._force_reload = True
-        self.render_preview()
-
-    def _reload_page(self):
-        if not self._pending_html:
-            return
-        self._committed = False
-        self._pending_scroll = 0
-        self._commit_timer.start(150)
-        self.preview.page().runJavaScript(
-            "window.__nib ? window.__nib.scrollY() : (window.scrollY || 0)",
-            self._on_scroll_read)
-
-    def _on_scroll_read(self, y):
-        try:
-            self._pending_scroll = int(y or 0)
-        except (TypeError, ValueError):
-            self._pending_scroll = 0
-        self._commit_html()
-
-    def _commit_html(self):
-        if self._committed or not self._pending_html:
-            return
-        self._committed = True
-        self._commit_timer.stop()
-        self.preview.setHtml(self._pending_html, self._base_url())
-
-    def _base_url(self):
-        folder = Path(self.current_file).resolve().parent if self.current_file else WORK_DIR
-        return QUrl.fromLocalFile(str(folder) + os.sep)
-
-    def _on_preview_loaded(self, ok):
-        if not ok:
-            # 加载被取消或失败时若有排队中的 PDF，也启动兜底计时避免永远挂起
-            self._after_render()
-            return
-        self._page_ready = True
-        self._sync_guard = time.monotonic()
-        if self._pending_scroll:
-            self.preview.page().runJavaScript(
-                "window.scrollTo(0,%d);" % int(self._pending_scroll))
-        self._pending_scroll = None
-        self._after_render()
-
-    def _after_render(self):
-        """预览已经是最新内容，排队中的 PDF 导出可以落地了。"""
-        if self._pending_pdf and not self._pdf_timer.isActive():
-            self._pdf_timer.start()
-
-    # ------------------------------------------------------------ 同步滚动
-    def _load_sync_scroll(self):
-        raw = self.settings.value(KEY_SYNC_SCROLL, True)
-        if isinstance(raw, bool):
-            return raw
-        return str(raw).strip().lower() not in ("false", "0", "no", "off", "")
-
-    def toggle_sync_scroll(self, checked=None):
-        if checked is None:
-            checked = not getattr(self, "sync_scroll", False)
-        self.sync_scroll = bool(checked)
-        if hasattr(self, "act_sync_scroll"):
-            self.act_sync_scroll.blockSignals(True)
-            self.act_sync_scroll.setChecked(self.sync_scroll)
-            self.act_sync_scroll.blockSignals(False)
-        self.settings.setValue(KEY_SYNC_SCROLL, self.sync_scroll)
-        self.settings.sync()
-        self.statusBar().showMessage(
-            "同步滚动：开启" if self.sync_scroll else "同步滚动：关闭", 2000)
-
-    def _on_editor_scrolled(self, _value=None):
-        self._sync_outline_selection(from_viewport=True)
-        if not getattr(self, "sync_scroll", False):
-            return
-        if time.monotonic() - getattr(self, "_sync_guard", 0.0) < 0.25:
-            return
-        timer = getattr(self, "_scroll_sync_timer", None)
-        if timer is not None:
-            timer.start()
-
-    def _push_scroll_to_preview(self):
-        if not getattr(self, "sync_scroll", False) or not getattr(self, "_page_ready", False):
-            return
-        bar = self.editor.verticalScrollBar()
-        rng = bar.maximum() - bar.minimum()
-        if rng <= 0:
-            return
-        ratio = (bar.value() - bar.minimum()) / rng
-        self._sync_guard = time.monotonic()
-        self.preview.page().runJavaScript(
-            "window.__nib ? window.__nib.scrollToRatio(%r) : false" % float(ratio))
-
-    def _on_preview_scrolled(self, ratio):
-        if not getattr(self, "sync_scroll", False) or not getattr(self, "_page_ready", False):
-            return
-        if time.monotonic() - getattr(self, "_sync_guard", 0.0) < 0.25:
-            return
-        try:
-            ratio = float(ratio)
-        except (TypeError, ValueError):
-            return
-        ratio = max(0.0, min(1.0, ratio))
-        bar = self.editor.verticalScrollBar()
-        rng = bar.maximum() - bar.minimum()
-        if rng <= 0:
-            return
-        self._sync_guard = time.monotonic()
-        bar.setValue(bar.minimum() + round(rng * ratio))
-
-    # -------------------------------------------------------- 预览点哪跳哪
-    def _block_for_anchor(self, anchor):
-        for item, block_no in getattr(self, "_outline_rows", []):
-            data = item.data(Qt.ItemDataRole.UserRole)
-            if isinstance(data, tuple) and data[0] == anchor:
-                return block_no
-        return None
-
-    def _on_preview_goto(self, payload):
-        """预览里点了一段文字：把源码光标放到对应的行，不抢焦点方便继续浏览。"""
-        if not isinstance(payload, dict) or not getattr(self, "_page_ready", False):
-            return
-        line = self._block_for_anchor(payload.get("id") or "")
-        if line is None:
-            try:
-                ratio = float(payload.get("ratio") or 0.0)
-            except (TypeError, ValueError):
-                ratio = 0.0
-            line = SourceIndex(self.current_text()).find(
-                payload.get("text") or "", ratio)
-        if line is None:
-            self.statusBar().showMessage("这一段在源码里没找到对应位置", 2500)
-            return
-        block = self.editor.document().findBlockByNumber(int(line))
-        if not block.isValid():
-            return
-        # 先压住滚动同步，避免预览被按比例推回去
-        self._sync_guard = time.monotonic()
-        cur = QTextCursor(self.editor.document())
-        cur.setPosition(block.position())
-        self.editor.setTextCursor(cur)
-        self.editor.centerCursor()
-        self._sync_outline_selection()
-        self.statusBar().showMessage(f"已定位到第 {int(line) + 1} 行", 1800)
-
-    def _on_preview_task(self, payload):
-        """预览里点了任务复选框：把源码对应行的 `[ ]` / `[x]` 改成新状态。"""
-        if not isinstance(payload, dict) or not getattr(self, "_page_ready", False):
-            return
-        try:
-            ratio = float(payload.get("ratio") or 0.0)
-        except (TypeError, ValueError):
-            ratio = 0.0
-        task = match_task(task_lines(self.current_text()),
-                          payload.get("text") or "", ratio)
-        if task is None:
-            self.statusBar().showMessage("没找到这条任务对应的源码行", 2500)
-            return
-        block = self.editor.document().findBlockByNumber(task.line)
-        if not block.isValid():
-            return
-        want = bool(payload.get("checked"))
-        cur = QTextCursor(self.editor.document())
-        pos = block.position() + task.col
-        cur.setPosition(pos)
-        cur.setPosition(pos + 1, QTextCursor.MoveMode.KeepAnchor)
-        cur.insertText("x" if want else " ")
-        self._sync_guard = time.monotonic()
-        self.statusBar().showMessage("已勾选" if want else "已取消勾选", 1600)
-
     def _outline_block_map(self, toc):
         """按标题顺序给出每个标题的源码块号；口径对不上时全给 None（宁可不跳）。"""
         heads = heading_lines(self.current_text())
@@ -3427,147 +2102,6 @@ class NibmarkWindow(QMainWindow):
                 "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}"
                 % json.dumps(str(anchor)))
 
-    # ------------------------------------------------------------ 格式化
-    def _cursor(self):
-        return self.editor.textCursor()
-
-    def _wrap(self, left, right, placeholder=""):
-        cur = self._cursor()
-        text = cur.selectedText().replace("\u2029", "\n")
-        if text:
-            cur.insertText(left + text + right)
-            self.editor.setTextCursor(cur)
-            return
-        cur.insertText(left + placeholder + right)
-        for _ in range(len(right) + len(placeholder)):
-            cur.movePosition(QTextCursor.MoveOperation.Left)
-        for _ in range(len(placeholder)):
-            cur.movePosition(QTextCursor.MoveOperation.Right,
-                             QTextCursor.MoveMode.KeepAnchor)
-        self.editor.setTextCursor(cur)
-
-    def _line_prefix(self, prefix, numbered=False):
-        cur = self._cursor()
-        start, end = cur.selectionStart(), cur.selectionEnd()
-        doc = self.editor.document()
-
-        first_n = doc.findBlock(start).blockNumber()
-        last_n = doc.findBlock(max(start, end - 1)).blockNumber() if end > start else first_n
-
-        def strip(line):
-            return re.sub(r"^(\s*)(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)?", r"\1", line, count=1)
-
-        def has_prefix(text):
-            body = text.lstrip()
-            if numbered:
-                return re.match(r"^\d+[.)]\s+", body) is not None
-            return body.startswith(prefix)
-
-        already = all(
-            has_prefix(doc.findBlockByNumber(n).text()) for n in range(first_n, last_n + 1)
-        )
-        cur.beginEditBlock()
-        for i, n in enumerate(range(first_n, last_n + 1), 1):
-            blk = doc.findBlockByNumber(n)
-            if not blk.isValid():
-                continue
-            raw = blk.text()
-            line = strip(raw)
-            if already:
-                new_text = line
-            else:
-                # 保留行首缩进，把前缀插在缩进之后，避免 "  a" 变成 "##   a"
-                indent = line[:len(line) - len(line.lstrip())]
-                body = line[len(indent):]
-                new_text = indent + (f"{i}. " if numbered else prefix) + body
-            c = QTextCursor(doc)
-            c.setPosition(blk.position(), QTextCursor.MoveMode.MoveAnchor)
-            c.setPosition(blk.position() + len(raw), QTextCursor.MoveMode.KeepAnchor)
-            c.insertText(new_text)
-        cur.endEditBlock()
-        self.editor.setTextCursor(cur)
-
-    def fmt_bold(self):        self._wrap("**", "**", "粗体")
-    def fmt_italic(self):      self._wrap("*", "*", "斜体")
-    def fmt_strike(self):      self._wrap("~~", "~~", "删除线")
-    def fmt_inline_code(self): self._wrap("`", "`", "代码")
-
-    def fmt_code_block(self):
-        cur = self._cursor()
-        text = cur.selectedText().replace("\u2029", "\n")
-        if text:
-            cur.insertText("```python\n" + text + "\n```")
-        else:
-            cur.insertText("```python\n\n```")
-            cur.movePosition(QTextCursor.MoveOperation.Up)
-            cur.movePosition(QTextCursor.MoveOperation.EndOfLine)
-        self.editor.setTextCursor(cur)
-
-    def fmt_link(self):
-        cur = self._cursor()
-        text = cur.selectedText().replace("\u2029", " ")
-        cur.insertText(f"[{text or '链接文字'}](https://)")
-        # 跳过右括号，再选中占位的 "https://"，右括号不入选区
-        cur.movePosition(QTextCursor.MoveOperation.Left)
-        cur.movePosition(QTextCursor.MoveOperation.Left,
-                         QTextCursor.MoveMode.KeepAnchor, len("https://"))
-        self.editor.setTextCursor(cur)
-
-    def fmt_image(self):
-        """选一张本地图片，按偏好复制到目标目录再插入链接。"""
-        if not self._can_save_image_here():
-            self._need_doc_warning()
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择图片", "",
-            "图片 (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg);;所有文件 (*)")
-        if not path:
-            return
-        src = Path(path)
-        # 已经在目标位置就直接引用，不重复复制
-        try:
-            saved_path, link = copy_file(src, self.current_file or src, self.image_mode,
-                                         self.image_dir, self.image_naming)
-        except Exception as e:
-            QMessageBox.warning(self, "插入失败", str(e))
-            return
-        self._insert_image(self._adjust_link_for_unsaved(saved_path, link))
-        self.statusBar().showMessage("图片已插入", 3000)
-
-    def fmt_table(self):
-        self._cursor().insertText(
-            "\n| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n\n")
-
-    def fmt_quote(self): self._line_prefix("> ")
-    def fmt_list(self):  self._line_prefix("- ")
-    def fmt_ordered_list(self): self._line_prefix("1. ", numbered=True)
-    def fmt_h1(self):    self._line_prefix("# ")
-    def fmt_h2(self):    self._line_prefix("## ")
-    def fmt_h3(self):    self._line_prefix("### ")
-
-    def fmt_paragraph(self):
-        cur = self._cursor()
-        start, end = cur.selectionStart(), cur.selectionEnd()
-        doc = self.editor.document()
-        first_n = doc.findBlock(start).blockNumber()
-        last_n = doc.findBlock(max(start, end - 1)).blockNumber() if end > start else first_n
-        cur.beginEditBlock()
-        for n in range(first_n, last_n + 1):
-            blk = doc.findBlockByNumber(n)
-            if not blk.isValid():
-                continue
-            raw = blk.text()
-            new_text = re.sub(
-                r"^(\s*)(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)", r"\1", raw, count=1)
-            if new_text == raw:
-                continue
-            c = QTextCursor(doc)
-            c.setPosition(blk.position(), QTextCursor.MoveMode.MoveAnchor)
-            c.setPosition(blk.position() + len(raw), QTextCursor.MoveMode.KeepAnchor)
-            c.insertText(new_text)
-        cur.endEditBlock()
-        self.editor.setTextCursor(cur)
-
     # ------------------------------------------------------------ 查找替换
     def open_find(self):
         self._show_find(False)
@@ -3659,7 +2193,7 @@ class NibmarkWindow(QMainWindow):
         if selection_is_full_match(cur, rx):
             sel = cur.selectedText().replace("\u2029", "\n")
             repl = replacement_for(rx, sel, self.replace_edit.text(),
-                                   _checked(self, "regex_box"))
+                                   checked(self, "regex_box"))
             cur.insertText(repl)
             self.editor.setTextCursor(cur)
         self._find(False)
@@ -3672,7 +2206,7 @@ class NibmarkWindow(QMainWindow):
             self.statusBar().showMessage("正则表达式无效", 2500)
             return
         repl = self.replace_edit.text()
-        use_regex = _checked(self, "regex_box")
+        use_regex = checked(self, "regex_box")
         doc = self.editor.document()
         cur = QTextCursor(doc)
         count = 0
@@ -5156,238 +3690,6 @@ class NibmarkWindow(QMainWindow):
         self.statusBar().showMessage(f"已保存 {Path(path).name}", 2500)
         self.render_now()
         return True
-
-    def _image_base_dir(self):
-        if self.current_file:
-            return Path(self.current_file).resolve().parent
-        return WORK_DIR
-
-    def _confirm_missing_images(self):
-        """导出前检查本地图片是否都在；缺图时让用户选择继续或回去补。"""
-        missing = missing_images(self.current_text(), self._image_base_dir())
-        if not missing:
-            return True
-        shown = missing[:8]
-        detail = "\n".join(f"第 {line} 行：{target}" for line, target in shown)
-        if len(missing) > len(shown):
-            detail += f"\n… 还有 {len(missing) - len(shown)} 处"
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("有图片找不到")
-        box.setText(f"这篇文档里有 {len(missing)} 张图片找不到，导出后会缺图。")
-        box.setInformativeText(detail + "\n\n图片路径按当前文档所在目录计算。")
-        yes = box.addButton("仍然导出", QMessageBox.ButtonRole.AcceptRole)
-        back = box.addButton("先回去补图", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(back)
-        box.exec()
-        return box.clickedButton() is yes
-
-    def export_pdf(self):
-        if self._pending_pdf:               # 上一次导出还没收尾
-            self.statusBar().showMessage("上一个 PDF 还在生成，请稍候", 2500)
-            return
-        if not self._confirm_missing_images():
-            return
-        dlg = PdfExportDialog(self, **self.pdf_options)
-        if not dlg.exec():
-            return
-        options = dlg.options()
-        if dlg.should_remember():
-            self.pdf_options = options
-            self._save_pdf_options(options)
-
-        suggested = "output.pdf"
-        if self.current_file:
-            suggested = str(Path(self.current_file).with_suffix(".pdf"))
-        path, _ = QFileDialog.getSaveFileName(self, "导出 PDF", suggested, "PDF (*.pdf)")
-        if not path:
-            return
-        if not path.lower().endswith(".pdf"):
-            path += ".pdf"
-        # 页面是异步渲染的：先记下目标，等预览与 Mermaid / 字体真正就绪再打印
-        self._pending_pdf = path
-        self._pdf_options = options
-        self._pdf_pages = 0
-        self._pdf_token += 1
-        self._pdf_deadline = time.monotonic() + 15.0
-        self._pdf_timer.stop()
-        self._show_pdf_progress("正在准备版面…")
-        self.statusBar().showMessage("正在生成 PDF …", 0)
-        self.render_now(force=True)
-
-    def _show_pdf_progress(self, text):
-        dlg = QProgressDialog(text, "取消", 0, 0, self)
-        dlg.setWindowTitle("导出 PDF")
-        dlg.setWindowModality(Qt.WindowModality.NonModal)
-        dlg.setMinimumDuration(0)
-        dlg.setAutoClose(False)
-        dlg.setAutoReset(False)
-        dlg.setMinimumWidth(320)
-        dlg.canceled.connect(self.cancel_export_pdf)
-        dlg.show()
-        self._pdf_progress = dlg
-
-    def _close_pdf_progress(self):
-        dlg, self._pdf_progress = self._pdf_progress, None
-        if dlg is not None:
-            dlg.close()
-            dlg.deleteLater()
-
-    def cancel_export_pdf(self):
-        """取消导出：停掉轮询、清掉目标，已经打出来的文件不动。"""
-        if not self._pending_pdf:
-            return
-        self._pending_pdf = None
-        self._pdf_options = None
-        self._pdf_token += 1
-        self._pdf_timer.stop()
-        self._close_pdf_progress()
-        self.statusBar().showMessage("已取消导出 PDF", 3000)
-
-    def _poll_pdf_ready(self):
-        if not self._pending_pdf:
-            return
-        if time.monotonic() > self._pdf_deadline:
-            self._print_pdf()
-            return
-        self.preview.page().runJavaScript(
-            "window.__nib ? !!window.__nib.renderDone : true",
-            self._on_pdf_ready_flag,
-        )
-
-    def _on_pdf_ready_flag(self, ready):
-        if not self._pending_pdf:
-            return
-        if ready or time.monotonic() > self._pdf_deadline:
-            self._pdf_timer.stop()
-            if ready:
-                # 顺手量一下正文高度，换算成页数写进提示
-                token = self._pdf_token
-                self.preview.page().runJavaScript(
-                    "window.__nibPageEstimate ? window.__nibPageEstimate() : 0",
-                    lambda pages, t=token: self._on_page_estimate(pages, t))
-            else:
-                self._print_pdf()
-        elif not self._pdf_timer.isActive():
-            self._pdf_timer.start(150)
-
-    def _on_page_estimate(self, pages, token=None):
-        if not self._pending_pdf:
-            return
-        if token is not None and token != self._pdf_token:
-            return
-        try:
-            self._pdf_pages = max(0, int(pages))
-        except (TypeError, ValueError):
-            self._pdf_pages = 0
-        if self._pdf_pages:
-            self.statusBar().showMessage(
-                f"正在生成 PDF（约 {self._pdf_pages} 页）…", 0)
-            if self._pdf_progress is not None:
-                self._pdf_progress.setLabelText(
-                    f"正在生成 PDF（约 {self._pdf_pages} 页）…")
-        self._print_pdf()
-
-    def _print_pdf(self):
-        self._pdf_timer.stop()
-        target, self._pending_pdf = self._pending_pdf, None
-        options, self._pdf_options = self._pdf_options, None
-        if not target:
-            return
-        if options is None:
-            options = self.pdf_options
-        layout = build_layout(options.get("paper", "A4"),
-                              options.get("landscape", False),
-                              options.get("margin", 12))
-        if self._pdf_progress is not None:
-            self._pdf_progress.setLabelText("正在写入 PDF…")
-        self.preview.page().printToPdf(target, layout)
-        self._pdf_pending_after = (target, options)
-
-    def _on_pdf_written(self, path, ok):
-        self._close_pdf_progress()
-        if not ok:
-            self.statusBar().clearMessage()
-            QMessageBox.warning(self, "导出失败", f"PDF 写入失败：{path}")
-            return
-        options = {}
-        pending = getattr(self, "_pdf_pending_after", None)
-        if pending and pending[0] == path:
-            options = pending[1]
-        self._pdf_pending_after = None
-        want_footer = bool(options.get("page_number"))
-        want_header = bool(options.get("title_header"))
-        stamped = False
-        if want_footer or want_header:
-            title = ""
-            if want_header:
-                title = Path(self.current_file).stem if self.current_file else "未命名文档"
-            result = stamp_pdf(path, title=title,
-                               template=FOOTER_TEMPLATE if want_footer else "")
-            stamped = bool(result.get("ok"))
-            if not result.get("ok") and result.get("reason") == "no_pypdf":
-                self.statusBar().showMessage(
-                    "未装 pypdf，PDF 已导出但没有页码（pip install pypdf 后重试）", 6000)
-        pages = page_count(path) or self._pdf_pages
-        parts = []
-        if pages:
-            parts.append(f"共 {pages} 页")
-        if stamped:
-            parts.append("已加页码" if want_footer else "已加页眉")
-        suffix = (" · " + " · ".join(parts)) if parts else ""
-        self.statusBar().showMessage(f"已导出 PDF：{Path(path).name}{suffix}", 5000)
-
-    def export_html(self):
-        body, _ = render_markdown(self.current_text())
-        path, _ = QFileDialog.getSaveFileName(self, "导出 HTML", "output.html", "HTML (*.html)")
-        if not path:
-            return
-        if not path.lower().endswith((".html", ".htm")):
-            path += ".html"
-        if not self._confirm_missing_images():
-            return
-        theme = self.current_theme()
-        extra = self.highlight_css_for(self.theme_name)
-        body, inlined, skipped = inline_local_images(
-            body, self._image_base_dir())
-        try:
-            doc = standalone_page_html(body, theme, extra)
-        except OSError:
-            # libs/ 不完整时退回带 CDN 引用的版本，至少不会导出失败
-            doc = page_html(body, theme, self.assets, extra)
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(doc)
-        except Exception as e:
-            QMessageBox.critical(self, "导出失败", str(e))
-            return
-        detail = f"已导出 HTML · {inlined} 张本地图片已内联"
-        if skipped:
-            detail += f" · {skipped} 张未内联（远程 / data / 缺失 / 超 20 MB）"
-        self.statusBar().showMessage(detail, 4000)
-
-    def export_word(self):
-        path, _ = QFileDialog.getSaveFileName(
-            self, "导出 Word", "output.docx", "Word 文档 (*.docx)")
-        if not path:
-            return
-        if not path.lower().endswith(".docx"):
-            path += ".docx"
-        if not self._confirm_missing_images():
-            return
-        try:
-            stats = write_docx(self.current_text(), path,
-                               self._image_base_dir(), Path(path).stem)
-        except Exception as e:
-            QMessageBox.critical(self, "导出失败", f"Word 写入失败：{e}")
-            return
-        detail = f"{stats.paragraphs} 段"
-        if stats.images:
-            detail += f" · {stats.images} 张图"
-        if stats.tables:
-            detail += f" · {stats.tables} 个表"
-        self.statusBar().showMessage(
-            f"已导出 Word：{Path(path).name} · {detail}", 4000)
 
     # ------------------------------------------------------------ 主题目录
     def _open_folder_in_system(self, folder, title):

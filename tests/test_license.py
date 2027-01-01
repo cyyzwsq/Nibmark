@@ -88,8 +88,10 @@ class SourceHeaderTests(unittest.TestCase):
 
 class UiTests(unittest.TestCase):
     def test_help_menu_has_source_entry(self):
-        window = _read("nibmark/window.py")
-        self.assertIn("获取源码", window)
+        # 帮助菜单在 menus.py 里建；口径是「整包代码里必须有这个入口」
+        menus = _read("nibmark/menus.py")
+        self.assertIn("获取源码", menus)
+        self.assertIn("LICENSE_NAME", _read("nibmark/window.py"))
 
     def test_about_dialog_lists_license_and_source(self):
         window = _read("nibmark/window.py")

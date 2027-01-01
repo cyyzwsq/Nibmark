@@ -19,8 +19,9 @@ from PyQt6.QtCore import (  # noqa: E402
 from PyQt6.QtGui import QKeyEvent, QTextCursor  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QLineEdit  # noqa: E402
 
+from nibmark.editor import Editor  # noqa: E402 必须先于 QApplication 导入
 from nibmark.files import write_text_file  # noqa: E402
-from nibmark.window import NibmarkWindow, _Editor  # noqa: E402 必须先于 QApplication 导入
+from nibmark.window import NibmarkWindow  # noqa: E402
 
 
 def _return_event():
@@ -34,7 +35,7 @@ class EditorBehaviorTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.e = _Editor(None)
+        self.e = Editor(None)
         self.stub = types.SimpleNamespace(editor=self.e, _cursor=self.e.textCursor)
         self.stub._line_prefix = types.MethodType(NibmarkWindow._line_prefix, self.stub)
         self.stub.fmt_ordered_list = types.MethodType(
@@ -160,7 +161,7 @@ class ReplaceLogicTests(unittest.TestCase):
 
     def _replace_one(self, editor_text, needle, replacement, select_text, case=False):
         from PyQt6.QtWidgets import QCheckBox
-        editor = _Editor(None)
+        editor = Editor(None)
         editor.setPlainText(editor_text)
         find_edit = QLineEdit(needle)
         replace_edit = QLineEdit(replacement)
@@ -269,29 +270,29 @@ class ExternalChangeGuardTests(unittest.TestCase):
 
 class PreviewLinkRoutingTests(unittest.TestCase):
     def test_external_link_with_fragment_goes_to_browser(self):
-        from nibmark.window import classify_preview_link
+        from nibmark.findtools import classify_preview_link
         self.assertEqual(
             classify_preview_link("https", True, False, True, ""), ("external", ""))
 
     def test_in_page_anchor_scrolls(self):
-        from nibmark.window import classify_preview_link
+        from nibmark.findtools import classify_preview_link
         self.assertEqual(classify_preview_link("", True, False, True, ""), ("anchor", ""))
 
     def test_local_doc_link_opens_in_editor(self):
-        from nibmark.window import classify_preview_link
+        from nibmark.findtools import classify_preview_link
         p = Path(tempfile.mkdtemp()) / "note.md"
         p.write_text("# x", encoding="utf-8")
         self.assertEqual(
             classify_preview_link("file", False, True, True, str(p)), ("open_doc", str(p)))
 
     def test_missing_local_doc_is_blocked(self):
-        from nibmark.window import classify_preview_link
+        from nibmark.findtools import classify_preview_link
         missing = str(Path(tempfile.mkdtemp()) / "gone.md")
         self.assertEqual(
             classify_preview_link("file", False, True, True, missing), ("block", ""))
 
     def test_internal_reload_allowed_but_javascript_blocked(self):
-        from nibmark.window import classify_preview_link
+        from nibmark.findtools import classify_preview_link
         self.assertEqual(classify_preview_link("about", False, False, False, ""), ("allow", ""))
         self.assertEqual(
             classify_preview_link("javascript", False, False, True, ""), ("block", ""))
@@ -303,36 +304,36 @@ class FindRegexTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_plain_search_matches_case_insensitively(self):
-        from nibmark.window import build_find_regex
+        from nibmark.findtools import build_find_regex
         rx = build_find_regex("hello", case_sensitive=False)
         self.assertTrue(rx.match("say HELLO").hasMatch())
 
     def test_whole_word_respects_boundaries(self):
-        from nibmark.window import build_find_regex
+        from nibmark.findtools import build_find_regex
         rx = build_find_regex("cat", whole_word=True)
         self.assertTrue(rx.match("a cat here").hasMatch())
         self.assertFalse(rx.match("category").hasMatch())
 
     def test_invalid_regex_returns_none(self):
-        from nibmark.window import build_find_regex
+        from nibmark.findtools import build_find_regex
         self.assertIsNone(build_find_regex("(unclosed", use_regex=True))
         self.assertIsNone(build_find_regex(""))
 
     def test_expand_replacement_handles_groups_and_out_of_range(self):
-        from nibmark.window import expand_replacement
+        from nibmark.findtools import expand_replacement
         groups = ["full", "A", "B"]
         self.assertEqual(expand_replacement(r"\2-\1", groups), "B-A")
         self.assertEqual(expand_replacement(r"\9", groups), r"\9")
 
     def test_replacement_for_only_expands_in_regex_mode(self):
-        from nibmark.window import build_find_regex, replacement_for
+        from nibmark.findtools import build_find_regex, replacement_for
         rx = build_find_regex(r"(\w+)-(\w+)", use_regex=True)
         self.assertEqual(replacement_for(rx, "foo-bar", r"\2_\1", True), "bar_foo")
         self.assertEqual(replacement_for(rx, "foo-bar", r"\2_\1", False), r"\2_\1")
 
     def test_selection_is_full_match(self):
-        from nibmark.window import build_find_regex, selection_is_full_match
-        e = _Editor(None)
+        from nibmark.findtools import build_find_regex, selection_is_full_match
+        e = Editor(None)
         e.setPlainText("foo bar")
         rx = build_find_regex("foo")
         cur = e.textCursor()
@@ -589,7 +590,7 @@ class GutterAndSpacingTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.e = _Editor(None)
+        self.e = Editor(None)
 
     def test_gutter_margin_follows_visibility(self):
         self.assertGreater(self.e.line_number_area_width(), 0)
@@ -611,7 +612,7 @@ class GutterAndSpacingTests(unittest.TestCase):
     def test_line_spacing_set_without_touching_text(self):
         self.e.setPlainText("第一行\n第二行")
         fmt = self.e.document().firstBlock().blockFormat()
-        self.assertEqual(int(round(fmt.lineHeight())), _Editor.LINE_SPACING)
+        self.assertEqual(int(round(fmt.lineHeight())), Editor.LINE_SPACING)
         self.assertEqual(self.e.toPlainText(), "第一行\n第二行")
         self.assertFalse(self.e.document().isModified())
 
@@ -619,7 +620,7 @@ class GutterAndSpacingTests(unittest.TestCase):
         self.e.setPlainText("正文")
         self.e.clear()
         fmt = self.e.document().firstBlock().blockFormat()
-        self.assertEqual(int(round(fmt.lineHeight())), _Editor.LINE_SPACING)
+        self.assertEqual(int(round(fmt.lineHeight())), Editor.LINE_SPACING)
 
     def test_centered_column_adds_symmetric_insets(self):
         self.e.resize(1400, 600)
@@ -630,7 +631,7 @@ class GutterAndSpacingTests(unittest.TestCase):
         right = self.e.viewportMargins().right()
         self.assertGreater(left, gutter)
         self.assertEqual(right, left - gutter)
-        self.assertLessEqual(1400 - left - right, _Editor.MAX_TEXT_WIDTH + 2)
+        self.assertLessEqual(1400 - left - right, Editor.MAX_TEXT_WIDTH + 2)
 
     def test_narrow_editor_is_not_centered(self):
         self.e.resize(760, 600)
