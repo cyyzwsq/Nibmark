@@ -21,6 +21,9 @@
 - paste_ops.py     粘贴 / 拖入 / 插图（HTML 转 Markdown、位图落地成文件）
 - findbar.py       查找替换条（纯界面，和侧栏文件夹搜索共用一套选项控件）
 - find_ops.py      查找 / 替换 / 全文高亮与计数
+- prefs_ops.py     偏好读写（容错、夹上下限，窗口只拿结果）
+- view_ops.py      编辑器外观：字号缩放、换行、行号、自动配对、当前行底色
+- status_ops.py    光标位置、字数统计、保存状态、窗口标题与标签页
 
 窗口里保留的：`_build_ui`（三栏骨架）、偏好读写、版本历史/设置等对话框入口，
 以及上面各模块要用到的共享状态（editor、preview、settings、folder_root…）。
@@ -45,11 +48,9 @@ from PyQt6.QtGui import (
     QAction,
     QDesktopServices,
     QFileSystemModel,
-    QFont,
     QIcon,
     QKeySequence,
     QTextCursor,
-    QTextFormat,
 )
 from PyQt6.QtWebEngineCore import QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -68,7 +69,6 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTabBar,
-    QTextEdit,
     QToolBar,
     QToolButton,
     QTreeView,
@@ -82,9 +82,6 @@ from . import prefs
 from .command_palette import Command, CommandPalette
 from .config import (
     APP_NAME,
-    DEFAULT_FONT_SIZE,
-    FONT_SIZE_MAX,
-    FONT_SIZE_MIN,
     HIGHLIGHT_DIR,
     KEY_AUTO_PAIR,
     KEY_AUTO_SAVE,
@@ -94,32 +91,20 @@ from .config import (
     KEY_IMAGE_MODE,
     KEY_IMAGE_NAMING,
     KEY_LINE_NUMBERS,
-    KEY_PDF_HEADER,
-    KEY_PDF_LANDSCAPE,
-    KEY_PDF_MARGIN,
-    KEY_PDF_PAGENUM,
-    KEY_PDF_PAPER,
     KEY_PREVIEW_WIDTH,
     KEY_SYNTAX_HL,
     KEY_TARGET_WORDS,
     KEY_THEME,
     KEY_TOOLBAR,
     KEY_WORD_WRAP,
-    KEY_ZOOM,
     LICENSE_NAME,
-    PREVIEW_WIDTH_DEFAULT,
-    PREVIEW_WIDTH_MAX,
-    PREVIEW_WIDTH_MIN,
     RES_DIR,
     SETTINGS_APP,
     SETTINGS_ORG,
     SOURCE_HOME,
     SOURCE_MIRROR,
-    TARGET_WORDS_MAX,
     THEME_DIR,
     WORK_DIR,
-    ZOOM_MAX,
-    ZOOM_MIN,
     __version__,
     user_data_dir,
 )
@@ -142,7 +127,7 @@ from .images import MODE_DOC_ASSETS
 from .menus import SHORTCUT_HELP, MenuBuilder
 from .outline_ops import OutlineMixin
 from .paste_ops import PasteMixin
-from .pdf_dialog import PAPERS as PDF_PAPERS
+from .prefs_ops import PrefsMixin
 from .preview_ops import PreviewMixin
 from .preview_page import PreviewPage
 from .recent_ops import RecentMixin
@@ -150,7 +135,6 @@ from .recovery import (
     draft_dir,
 )
 from .render import (
-    HAS_PYGMENTS,
     resolve_assets,
 )
 from .search_panel import SearchPanel, TreeFilter
@@ -160,10 +144,12 @@ from .session import (
 from .session_ops import SessionMixin
 from .settings_dialog import SettingsDialog
 from .shortcuts import load as load_shortcuts
+from .status_ops import StatusMixin
 from .theme_ops import ThemeMixin
 from .treeinfo import normalize_needle, relative_crumb
 from .typography import check_typography
 from .typography_dialog import TypographyDialog
+from .view_ops import ViewMixin
 
 
 def _make_settings() -> QSettings:
@@ -172,7 +158,8 @@ def _make_settings() -> QSettings:
 
 class NibmarkWindow(FormatMixin, ExportMixin, PreviewMixin, ThemeMixin,
                     OutlineMixin, SessionMixin, FileOpsMixin, RecentMixin,
-                    FindMixin, PasteMixin, QMainWindow):
+                    PrefsMixin, ViewMixin, StatusMixin, FindMixin, PasteMixin,
+                    QMainWindow):
     def __init__(self, restore_session=True, session_scope="main"):
         super().__init__()
         self.setWindowTitle(APP_NAME)
@@ -1403,282 +1390,7 @@ class NibmarkWindow(FormatMixin, ExportMixin, PreviewMixin, ThemeMixin,
         self._watch_current_file()
         self.statusBar().showMessage("已自动保存", 1500)
 
-    # ------------------------------------------------------------ 编辑器视图
-    def _load_flag(self, key, default=True):
-        raw = self.settings.value(key, default)
-        if isinstance(raw, bool):
-            return raw
-        return str(raw).strip().lower() not in ("false", "0", "no", "off", "")
-
-    def _load_target_words(self):
-        try:
-            value = int(self.settings.value(KEY_TARGET_WORDS, 0))
-        except (TypeError, ValueError):
-            value = 0
-        return max(0, min(TARGET_WORDS_MAX, value))
-
-    def _load_font_size(self):
-        try:
-            value = int(self.settings.value(KEY_FONT_SIZE, DEFAULT_FONT_SIZE))
-        except (TypeError, ValueError):
-            value = DEFAULT_FONT_SIZE
-        return max(FONT_SIZE_MIN, min(FONT_SIZE_MAX, value))
-
-    def _load_zoom(self):
-        try:
-            value = float(self.settings.value(KEY_ZOOM, 1.0))
-        except (TypeError, ValueError):
-            value = 1.0
-        return max(ZOOM_MIN, min(ZOOM_MAX, round(value, 2)))
-
-    def _load_preview_width(self):
-        try:
-            value = int(self.settings.value(KEY_PREVIEW_WIDTH, PREVIEW_WIDTH_DEFAULT))
-        except (TypeError, ValueError):
-            value = PREVIEW_WIDTH_DEFAULT
-        if value == 0:
-            return 0                      # 铺满
-        if value < 0:
-            return PREVIEW_WIDTH_DEFAULT
-        return max(PREVIEW_WIDTH_MIN, min(PREVIEW_WIDTH_MAX, value))
-
-    def _load_pdf_options(self):
-        """读回上次用的 PDF 版式；任何一项坏掉都回落默认值，不让导出失败。"""
-        paper = str(self.settings.value(KEY_PDF_PAPER, "A4") or "A4")
-        if paper not in {key for key, _ in PDF_PAPERS}:
-            paper = "A4"
-        try:
-            margin = int(self.settings.value(KEY_PDF_MARGIN, 12))
-        except (TypeError, ValueError):
-            margin = 12
-        return {
-            "paper": paper,
-            "landscape": self._load_flag(KEY_PDF_LANDSCAPE, False),
-            "margin": margin if margin in (12, 20, 25) else 12,
-            "page_number": self._load_flag(KEY_PDF_PAGENUM, True),
-            "title_header": self._load_flag(KEY_PDF_HEADER, False),
-        }
-
-    def _save_pdf_options(self, options):
-        self.settings.setValue(KEY_PDF_PAPER, options["paper"])
-        self.settings.setValue(KEY_PDF_LANDSCAPE, options["landscape"])
-        self.settings.setValue(KEY_PDF_MARGIN, options["margin"])
-        self.settings.setValue(KEY_PDF_PAGENUM, options["page_number"])
-        self.settings.setValue(KEY_PDF_HEADER, options["title_header"])
-        self.settings.sync()
-
-    def _scaled_font(self):
-        font = QFont("Consolas")
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        font.setPointSizeF(max(6.0, min(40.0, self.font_size * self.zoom)))
-        return font
-
-    def _apply_editor_font(self):
-        font = self._scaled_font()
-        self.editor.setFont(font)
-        width = self.editor.fontMetrics().horizontalAdvance(" ")
-        self.editor.setTabStopDistance(max(8, width * 4))
-        self.editor.refresh_line_numbers()
-
-    def apply_zoom(self):
-        """缩放同时作用于源码字号与预览页，两个面板的视觉大小保持一致。"""
-        self._apply_editor_font()
-        try:
-            self.preview.setZoomFactor(self.zoom)
-        except Exception:
-            pass
-
-    def _set_zoom(self, value, announce=True):
-        value = max(ZOOM_MIN, min(ZOOM_MAX, round(float(value), 2)))
-        if value != self.zoom:
-            self.zoom = value
-            self.settings.setValue(KEY_ZOOM, value)
-            self.settings.sync()
-            self.apply_zoom()
-        if announce:
-            self.statusBar().showMessage(f"缩放 {int(round(value * 100))}%", 1500)
-
-    def zoom_in(self):
-        self._set_zoom(self.zoom + 0.1)
-
-    def zoom_out(self):
-        self._set_zoom(self.zoom - 0.1)
-
-    def zoom_reset(self):
-        self._set_zoom(1.0)
-
-    def toggle_line_numbers(self, checked=None):
-        if checked is None:
-            checked = not getattr(self, "line_numbers", True)
-        self.line_numbers = bool(checked)
-        act = getattr(self, "act_line_numbers", None)
-        if act is not None:
-            act.blockSignals(True)
-            act.setChecked(self.line_numbers)
-            act.blockSignals(False)
-        self.settings.setValue(KEY_LINE_NUMBERS, self.line_numbers)
-        self.settings.sync()
-        self.editor.set_line_numbers_visible(self.line_numbers)
-        self._refresh_extra_selections()
-        self.statusBar().showMessage(
-            "行号与当前行：" + ("显示" if self.line_numbers else "隐藏"), 1500)
-
-    def toggle_auto_pair(self, checked=None):
-        if checked is None:
-            checked = not getattr(self, "auto_pair", True)
-        self.auto_pair = bool(checked)
-        act = getattr(self, "act_auto_pair", None)
-        if act is not None:
-            act.blockSignals(True)
-            act.setChecked(self.auto_pair)
-            act.blockSignals(False)
-        self.settings.setValue(KEY_AUTO_PAIR, self.auto_pair)
-        self.settings.sync()
-        self.editor.set_auto_pair(self.auto_pair)
-        self.statusBar().showMessage(
-            "括号自动配对：" + ("开启" if self.auto_pair else "关闭"), 1500)
-
-    def toggle_word_wrap(self, checked=None):
-        if checked is None:
-            checked = not getattr(self, "word_wrap", True)
-        self.word_wrap = bool(checked)
-        act = getattr(self, "act_wrap", None)
-        if act is not None:
-            act.blockSignals(True)
-            act.setChecked(self.word_wrap)
-            act.blockSignals(False)
-        self.settings.setValue(KEY_WORD_WRAP, self.word_wrap)
-        self.settings.sync()
-        self._apply_word_wrap()
-        self.statusBar().showMessage(
-            "自动换行：" + ("开启" if self.word_wrap else "关闭"), 1500)
-
-    def _apply_word_wrap(self):
-        self.editor.setLineWrapMode(
-            QPlainTextEdit.LineWrapMode.WidgetWidth if self.word_wrap
-            else QPlainTextEdit.LineWrapMode.NoWrap)
-
-    def apply_editor_options(self):
-        """设置确认后统一生效：字号、换行、语法高亮、行号。"""
-        self._apply_editor_font()
-        self._apply_word_wrap()
-        self.editor.set_line_numbers_visible(self.line_numbers)
-        self.editor.set_auto_pair(self.auto_pair)
-        self._refresh_extra_selections()
-        highlighter = getattr(self, "highlighter", None)
-        if highlighter is not None:
-            highlighter.set_theme(self.current_theme())
-            highlighter.set_enabled(self.syntax_highlight)
-
-    def _refresh_extra_selections(self):
-        """把"查找命中"和"当前行底色"合成一次设置，避免互相清掉。"""
-        sels = list(getattr(self, "_find_selections", []))
-        color = getattr(self, "_band_color", None)
-        if color is not None and color.alpha() and self.line_numbers:
-            band = QTextEdit.ExtraSelection()
-            band.format.setBackground(color)
-            band.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
-            # 跟随真实光标：早前这里从文档开头新建光标，当前行永远停在第一行
-            cursor = QTextCursor(self.editor.textCursor())
-            cursor.clearSelection()
-            cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
-            band.cursor = cursor
-            sels.append(band)
-        self.editor.setExtraSelections(sels)
-
-    def _update_cursor_status(self):
-        label = getattr(self, "pos_label", None)
-        if label is None:
-            return
-        cur = self.editor.textCursor()
-        text = f"行 {cur.blockNumber() + 1}，列 {cur.positionInBlock() + 1}"
-        if cur.hasSelection():
-            sel = cur.selectedText().replace("\u2029", "\n")
-            chars = len(sel) - sum(sel.count(ch) for ch in " \t\r\n\u3000\f\v")
-            text += f" · 已选 {chars} 字"
-        label.setText(text)
-        self._refresh_extra_selections()
-        self._sync_outline_selection()
-
-    def _refresh_status(self, text):
-        chars = len(text) - sum(text.count(c) for c in " \t\r\n\u3000\f\v")
-        words = len(re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", text))
-        minutes = max(1, round(chars / 400)) if chars else 0
-        goal = max(0, getattr(self, "target_words", 0))
-        parts = []
-        if goal:
-            pct = min(999, round(chars * 100 / goal))
-            parts.append(f"{chars:,} / {goal:,} 字 · {pct}%")
-        elif chars:
-            parts.append(f"{chars:,} 字")
-        else:
-            parts.append("0 字")
-        if chars and not goal:
-            parts.append(f"约 {minutes} 分钟")
-        self.status_label.setText(" · ".join(parts))
-        tech = [
-            f"{words} 词",
-            "Pygments" if HAS_PYGMENTS else "代码不高亮",
-            "离线资源" if self.assets["offline"] else "CDN 资源",
-        ]
-        if goal:
-            tech.insert(1, f"写作目标 {goal:,} 字，已完成 {min(999, round(chars * 100 / goal))}%")
-        self.status_label.setToolTip(" · ".join(tech))
-        theme = self.current_theme()
-        self.theme_label.setText(theme["label"])
-        self.theme_label.setToolTip(f"当前主题：{theme['label']}（视图 → 主题，Ctrl+Shift+]）")
-
-    def _set_dirty(self, flag):
-        if flag == self._dirty:
-            return
-        self._dirty = flag
-        self._update_title()
-        self._update_tab_label()
-
-    def _refresh_save_state(self):
-        """状态栏上的保存状态：脏了就点亮，点一下直接存。"""
-        btn = getattr(self, "save_state", None)
-        if btn is None:
-            return
-        if self._dirty:
-            text, state = "未保存 · 点此保存", "dirty"
-            tip = "有未保存的修改，点击保存（Ctrl+S）"
-        elif self.current_file:
-            text, state = "已保存", "saved"
-            tip = f"已保存：{self.current_file}"
-        else:
-            text, state = "尚未保存 · 点此保存", "untitled"
-            tip = "还没有文件名，点击选择保存位置（Ctrl+S）"
-        if btn.text() != text:
-            btn.setText(text)
-        btn.setToolTip(tip)
-        if btn.property("state") != state:
-            btn.setProperty("state", state)
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-
-    def _update_title(self):
-        name = Path(self.current_file).name if self.current_file else "未命名.md"
-        workspace = (Path(self.workspace_file).stem
-                     if getattr(self, "workspace_file", None) else "")
-        suffix = f" · {workspace}" if workspace else ""
-        self.setWindowTitle(("● " if self._dirty else "")
-                            + f"{name} - {APP_NAME}{suffix}")
-        self._refresh_save_state()
-        if hasattr(self, "tree_crumb"):
-            self._update_tree_crumb()
-        self._update_tab_label()
-
-    def _update_tab_label(self):
-        if not hasattr(self, "doc_tabs") or self._tab_id is None:
-            return
-        index = self.doc_tabs.currentIndex()
-        if index < 0:
-            return
-        name = Path(self.current_file).name if self.current_file else "未命名.md"
-        self.doc_tabs.setTabText(index, ("● " if self._dirty else "") + name)
-        self.doc_tabs.setTabToolTip(index, self.current_file or "未命名文档")
-
+    # 再开窗口：必须留在窗口类里（要实例化主窗口，放 mixin 会循环导入）
     def new_window(self):
         """再开一个窗口；由 app 上的工厂决定新窗口是否需要恢复会话。"""
         factory = getattr(QApplication.instance(), "new_window", None)
